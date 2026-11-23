@@ -4,16 +4,50 @@ Written 2026-11-20 for the run that produced the reports of 2026-11-17: 137 para
 N(0, I)), 100 observations, forward solve of about 2.2 s inside each sampler, 12 chains and one collector with a
 GPU, network (256, 256, 256), surrogate restored from about 70 000 snapshots, chains started from a fit.
 
-It relies on library changes made on 2026-11-18/19 that are **not committed yet** (file hand-over of the evaluator,
-error model only where it is used, backup of the surrogate, shrinkage towards a supplied covariance,
-`RandomWalk(adapt_shape=...)`). Evidence: `42_*` Sections 10–11 and `10_manual_review_notes.md` items 28–30.
+It relies on library changes made on 2026-11-18/19 (file hand-over of the evaluator, error model only where it is
+used, backup of the surrogate, shrinkage towards a supplied covariance, `RandomWalk(adapt_shape=...)`). They are in
+commit **`9636673`** (`963667398e684bd01c536955a26dab41b8dd6ac5`, 2026-11-23, branch `working_Kuba`, pushed to
+`origin/working_Kuba`). Evidence: `42_*` Sections 10–11 and `10_manual_review_notes.md` items 28–30.
+
+## 0. Instructions for the session in `Bayes_Malta_arxiv_paper` (updated 2026-11-23)
+
+The sampling image there has surrDAMH at `70725229`, which has none of these changes. Do this before the next
+production run:
+
+1. **Move the image to surrDAMH `9636673`.** How depends on how the image gets the library (this repository cannot
+   see that one):
+   - pinned git commit in the Dockerfile or a requirements file: change the pin to
+     `963667398e684bd01c536955a26dab41b8dd6ac5` and rebuild the image;
+   - sources copied at build time: update the copy to that commit and rebuild;
+   - a mounted clone installed with `pip install -e`: check out that commit in the clone; no rebuild.
+2. **Check that the new version is the one that runs**, inside the container:
+   ```bash
+   python -c "import surrDAMH; surrDAMH.Configuration(output_dir='x', evaluator_transfer='file'); \
+   from surrDAMH.proposals import RandomWalk; RandomWalk(adapt_shape=False); print('surrDAMH ok')"
+   ```
+   The old version fails on the unknown keyword `evaluator_transfer`.
+3. **Change the run script** as in Section 2. Relative to the script of 2026-11-17 that means:
+   - add `evaluator_transfer="file"` to `Configuration`;
+   - keep `surrogate_error_model` off in every stage (nothing to change if it was never set);
+   - pass a held-out set as `surrogate_test_data` if none is passed yet;
+   - in an MH warm-up stage use `RandomWalk(scale=C0, adaptive=True, adapt_shape=False)` with the Gauss–Newton
+     covariance `C0` at the fit, and start the chains from `Normal(mean=u_fit, cov=C0)`;
+   - the counters that were patched in from outside are no longer needed: with `Stage.installation` set, the
+     library writes one row per received version to `sampling_output/versions/<stage>/rank*.csv`.
+4. **Pilot of about 10 minutes**, then the checks of Section 5. The decisive one: the number of versions a chain
+   receives must be close to its number of outer iterations (it was 1–2 in 10 minutes before).
+5. **Report back** what the pilot gave (versions received per chain, rows of `surrogate_quality_test.csv`,
+   acceptance per stage, any `RuntimeError` about a version file), and anything that differs from Section 4.
+
+Not in the commit: `tests/mpi/test_mpi_evaluator_transfer.py` (the six MPI tests of the file mode) was left
+untracked. The library code does not depend on it; the image's test suite just lacks those tests until it is
+committed.
 
 ## 1. Before the run
 
-1. Commit the present state of `working_Kuba` and rebuild the sampling image from that commit. The image used so
-   far was built from `70725229`, which has none of the changes below.
+1. Use surrDAMH `9636673` in the sampling image (Section 0).
 2. In the new image run `python -m pytest tests -q` and `python -m pytest tests/mpi -m mpi -q`. Here: 981 passed and
-   1 skipped on the present tree; the full MPI suite was last run before the 2026-11-19 proposal change (67 passed),
+   1 skipped on this code; the full MPI suite was last run before the 2026-11-19 proposal change (67 passed),
    after it only the part on adaptation and continuation (22 passed).
 3. Do a pilot of about 10 minutes with the real model and check the three numbers of Section 5.
 
