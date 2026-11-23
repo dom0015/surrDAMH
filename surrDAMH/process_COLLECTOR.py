@@ -16,6 +16,7 @@ from mpi4py import MPI
 
 from surrDAMH.configuration import Configuration
 from surrDAMH.modules.error_model import attach_error_model
+from surrDAMH.modules.evaluator_transfer import file_publisher_for
 from surrDAMH.modules.communication import (CommEvaluator_collector,
                                             CommSnapshot_collector,
                                             ServiceLoopThrottle,
@@ -159,8 +160,26 @@ def _check_evaluator_pickle_size(evaluator, max_buffer_size: int) -> None:
 
 def run_COLLECTOR(conf: Configuration, surrogate_updater: Updater, surrogate_delayed_init_data=None,
                   initial_snapshots: list | None = None,
-                  surrogate_test_data: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None = None):
+                  surrogate_test_data: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None = None,
+                  error_model_from_snapshots: bool = True):
     surrogate_updater.delayed_init(surrogate_delayed_init_data)
+
+    # 2026-11-18 (note 42 Section 3): with Configuration.evaluator_transfer="file" every evaluator
+    # version is written once to a file and the TAG_EVALUATOR_OBJECT message carries only a token
+    # naming it (same messages, same order); None otherwise. No pickle-size check in file mode: no
+    # large MPI message exists, so max_buffer_size does not matter.
+    publisher = file_publisher_for(conf)
+
+    def _check_pickle_size(evaluator):
+        if publisher is None:
+            _check_evaluator_pickle_size(evaluator, conf.max_buffer_size)
+
+    def _payload(evaluator, sampler_index: int):
+        # never a token for None; call only for a message that is really sent (deletion rule of
+        # FilePublisher.token_for)
+        if publisher is None or evaluator is None:
+            return evaluator
+        return publisher.token_for(evaluator, sampler_index)
 
     # one start-up line stating how incoming snapshot multiplicities are used for training
     # (WS6 decision 3) and, for updaters that normalize their targets, where the
@@ -219,7 +238,7 @@ def run_COLLECTOR(conf: Configuration, surrogate_updater: Updater, surrogate_del
         if getattr(surrogate_updater, "pretrained_ready", False) and no_preloaded_snapshots > 0:
             no_snapshots_used = no_preloaded_snapshots
             evaluator_instance = surrogate_updater.get_evaluator()
-            _check_evaluator_pickle_size(evaluator_instance, conf.max_buffer_size)
+            _check_pickle_size(evaluator_instance)
             sampler_got_last_evaluator = [False] * conf.no_samplers
 
     # surrogate quality monitoring:
@@ -231,22 +250,30 @@ def run_COLLECTOR(conf: Configuration, surrogate_updater: Updater, surrogate_del
     # S1 (2026-10-09): every published evaluator carries the error model of its residuals on the
     # updater's snapshots and on the held-out set (Evaluator.error_model; used by stages with
     # Stage.surrogate_error_model=True). One start-up note when it cannot be estimated at all.
+    # 2026-11-18: that is the rule when some stage uses the model (error_model_from_snapshots=True). When
+    # no stage does, the model comes from the held-out set alone, and is not estimated (error_model=None)
+    # without one: evaluating every snapshot after every retraining is expensive.
     error_model_heldout = None if surrogate_test_data is None else (surrogate_test_data[0], surrogate_test_data[1])
-    if error_model_heldout is None and not hasattr(surrogate_updater, "get_training_data_arrays"):
+    if error_model_from_snapshots and error_model_heldout is None \
+            and not hasattr(surrogate_updater, "get_training_data_arrays"):
         print(f"Collector - surrogate error model unavailable: {type(surrogate_updater).__name__} exposes no "
               "get_training_data_arrays() and no held-out set (surrogate_test_data) is given; evaluators carry "
               "error_model=None", flush=True)
 
     def _attach_error_model(evaluator):
+        if not error_model_from_snapshots and error_model_heldout is None:
+            evaluator.error_model = None
+            return
         try:
-            attach_error_model(evaluator, surrogate_updater, error_model_heldout)
+            attach_error_model(evaluator, surrogate_updater, error_model_heldout,
+                               use_training_snapshots=error_model_from_snapshots)
         except Exception as exc:  # never let the monitoring model break the run
             evaluator.error_model = None
             print(f"Collector - surrogate error model estimation failed: {exc}", flush=True)
 
     if evaluator_instance is not None:  # pretrained evaluator (restored updater)
         _attach_error_model(evaluator_instance)
-        _check_evaluator_pickle_size(evaluator_instance, conf.max_buffer_size)
+        _check_pickle_size(evaluator_instance)
     surrogate_test_csv_path = os.path.join(conf.output_dir, "sampling_output", "surrogate_quality_test.csv")
     surrogate_test_rows = []  # accumulate rows with unweighted and posterior-weighted metrics
     surrogate_update_index = 1 if evaluator_instance is not None else 0
@@ -367,7 +394,7 @@ def run_COLLECTOR(conf: Configuration, surrogate_updater: Updater, surrogate_del
                 sampler_got_last_evaluator = [False] * conf.no_samplers
                 evaluator_instance = retrained_evaluator
                 _attach_error_model(evaluator_instance)
-                _check_evaluator_pickle_size(evaluator_instance, conf.max_buffer_size)
+                _check_pickle_size(evaluator_instance)
                 monitoring_evaluator = evaluator_instance  # update monitoring evaluator
                 surrogate_update_index += 1
                 evaluator_instance.version = surrogate_update_index  # 2026-10-23: version id (Evaluator.version)
@@ -409,7 +436,7 @@ def run_COLLECTOR(conf: Configuration, surrogate_updater: Updater, surrogate_del
                 comm: CommEvaluator_collector = comms_evaluators[i]
                 if not sampler_got_last_evaluator[i]:
                     if comm.sampler_requests_evaluator():
-                        comm.send_evaluator(evaluator_instance)
+                        comm.send_evaluator(_payload(evaluator_instance, i))
                         sampler_got_last_evaluator[i] = True
                         did_something = True
                 elif evaluator_instance is not None and comm.sampler_waits_for_answer():
@@ -417,7 +444,7 @@ def run_COLLECTOR(conf: Configuration, surrogate_updater: Updater, surrogate_del
                     # the newest evaluator at its start; this sampler already has it, so it is sent
                     # again rather than leaving the sampler blocked until the next retraining
                     if comm.sampler_requests_evaluator():
-                        comm.send_evaluator(evaluator_instance)
+                        comm.send_evaluator(_payload(evaluator_instance, i))
                         did_something = True
                 # poll the stop signal even before the first surrogate exists; otherwise a
                 # run whose samplers never need a surrogate (or stop before one is trained)
@@ -428,7 +455,11 @@ def run_COLLECTOR(conf: Configuration, surrogate_updater: Updater, surrogate_del
                     if sampler_got_last_evaluator[i]:
                         comm.terminate(None)
                     else:
-                        comm.terminate(evaluator_instance)
+                        # terminate() sends only when the last request is unanswered; the token is
+                        # made only then: a token made for nothing would let token_for delete the
+                        # file of the previous token, which this chain may not have read yet
+                        comm.terminate(_payload(evaluator_instance, i) if comm.final_message_owed()
+                                       else evaluator_instance)
 
         throttle.step(did_something)
 
@@ -467,4 +498,8 @@ def run_COLLECTOR(conf: Configuration, surrogate_updater: Updater, surrogate_del
         idx += 1
         comm_s.terminate()
     comm_world.Barrier()
+    # every sampler reaches this barrier only after get_evaluator_and_terminate(), i.e. after it read
+    # its last version file: nobody reads one after this point
+    if publisher is not None:
+        publisher.close(final_evaluator=evaluator_instance)
     comm_world.Barrier()

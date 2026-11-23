@@ -214,6 +214,8 @@ def run_local(conf: Configuration, prior: Distribution, likelihood: Distribution
             min_snapshots_to_update=conf.min_snapshots_to_update,
             initial_snapshots=updater.get_initial_snapshots(),
             error_model_heldout=error_model_heldout,
+            error_model_from_snapshots=any(bool(getattr(stage, "surrogate_error_model", False))
+                                           for stage in stages),
         )
         evaluator_provider = surrogate_manager
     elif evaluator is not None:

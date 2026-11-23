@@ -141,7 +141,8 @@ finding 1.1).
 
 With a Gaussian noise model `N(y, Σ_noise)` the surrogate likelihood can account for the
 surrogate's own error: with the mean `ε̄` and covariance `Σ_surr` of the residuals `G(u) − G~(u)`
-(estimated by the collector on all its snapshots and the held-out set after every retraining,
+(estimated by the collector on all its snapshots and the held-out set after every retraining when some
+stage uses the model; with no such stage, on the held-out set alone, or not at all without one;
 Ledoit–Wolf shrinkage up to 50 observations, a diagonal above), DAMH uses
 `L~(u) = N(y; G~(u) + ε̄, Σ_noise + Σ_surr)` instead of `N(y; G~(u), Σ_noise)` — in the sub-chain,
 in the correction, in the Hamiltonian potential and its gradient and in the S2 exact step's

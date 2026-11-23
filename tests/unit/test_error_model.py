@@ -40,7 +40,7 @@ from surrDAMH.modules.algorithm_interfaces_local import (LocalEvaluatorProvider,
 from surrDAMH.modules.algorithms import AlgorithmBase, Algorithm_DAMH, Sample
 from surrDAMH.modules.error_model import (ERROR_MODEL_FULL_COV_MAX_OBS, ERROR_MODEL_STATE_KEYS, CorrectedNormal,
                                           ErrorModel, corrected_likelihood, error_model_for_evaluator,
-                                          estimate_error_model)
+                                          estimate_error_model, attach_error_model)
 from surrDAMH.modules.proposals import GaussRandomWalk, Proposal
 from surrDAMH.proposals import Hamiltonian, RandomWalk
 from surrDAMH.solvers import Solver
@@ -764,3 +764,90 @@ def test_auto_local_run_completes_with_the_model_attached(tmp_path, installs):
         assert entry["candidates"][-1].error_model.no_residuals > 0
     print(f"\n[S1 auto] last chunk model: bias {np.round(chunks[-1]['instance'].surrogate_evaluator.error_model.bias, 4)}, "
           f"trace {chunks[-1]['instance'].surrogate_evaluator.error_model.cov_trace:.3e}")
+
+
+# ---------------------------------------------------------------------------------------------
+# 2026-11-18 (note 42 A1): the snapshots enter the error model only when some stage uses it
+# ---------------------------------------------------------------------------------------------
+
+class _NoSnapshotsUpdater:
+    """Fake updater whose training arrays must not be requested."""
+
+    def get_training_data_arrays(self):
+        raise AssertionError("training arrays requested")
+
+
+def _heldout(n=30, seed=7):
+    x = np.random.default_rng(seed).normal(size=(n, 2))
+    return x, x @ A.T + 0.01
+
+
+def test_attach_error_model_without_training_snapshots_uses_the_heldout_rows_only():
+    heldout = _heldout()
+    evaluator = AffineEvaluator()
+    model = attach_error_model(evaluator, _NoSnapshotsUpdater(), heldout, use_training_snapshots=False)
+    expected = estimate_error_model(heldout[1] - evaluator(heldout[0]))
+    assert model.no_residuals == 30 and evaluator.error_model is model
+    np.testing.assert_allclose(model.bias, expected.bias)
+    np.testing.assert_allclose(model.cov, expected.cov)
+    evaluator = AffineEvaluator()
+    assert attach_error_model(evaluator, _NoSnapshotsUpdater(), None, use_training_snapshots=False) is None
+    assert evaluator.error_model is None
+
+
+def test_attach_error_model_default_uses_the_snapshots_too():
+    x = np.random.default_rng(3).normal(size=(25, 2))
+    updater = _poly(1)
+    updater.add_data(x, x @ A.T, np.ones(25))
+    evaluator = updater.get_evaluator()
+    heldout = _heldout()
+    model = attach_error_model(evaluator, updater, heldout)
+    parameters, observations, _ = updater.get_training_data_arrays()
+    expected = estimate_error_model(np.vstack([observations - evaluator(parameters),
+                                               heldout[1] - evaluator(heldout[0])]))
+    assert model.no_residuals == 25 + 30
+    np.testing.assert_allclose(model.bias, expected.bias, rtol=1e-10, atol=1e-12)
+    np.testing.assert_allclose(model.cov, expected.cov, rtol=1e-10, atol=1e-12)
+
+
+@pytest.mark.parametrize("with_heldout", [True, False])
+def test_local_manager_without_snapshots_flag(with_heldout):
+    rng = np.random.default_rng(5)
+    heldout = _heldout() if with_heldout else None
+    manager = LocalSurrogateManager(updater=_poly(2), min_snapshots_initial=20, min_snapshots_to_update=15,
+                                    error_model_heldout=heldout, error_model_from_snapshots=False)
+    produced = []
+    for x in rng.normal(size=(80, 2)):
+        manager.send_to_collector([x, A @ x, 1.0])
+        if manager._pending_evaluator is not None and (not produced or manager._pending_evaluator is not produced[-1]):
+            produced.append(manager._pending_evaluator)
+    assert len(produced) == len(manager.error_model_history) >= 3
+    for evaluator, (_, bias_norm, cov_trace) in zip(produced, manager.error_model_history):
+        if with_heldout:
+            expected = estimate_error_model(heldout[1] - evaluator(heldout[0]))
+            assert evaluator.error_model.no_residuals == 30
+            assert bias_norm == pytest.approx(expected.bias_norm) and cov_trace == pytest.approx(expected.cov_trace)
+        else:
+            assert evaluator.error_model is None and np.isnan(bias_norm) and np.isnan(cov_trace)
+
+
+@pytest.mark.parametrize("stage_flag", [False, True])
+def test_run_local_derives_the_snapshots_flag_from_the_stages(tmp_path, monkeypatch, stage_flag):
+    import surrDAMH.modules.algorithm_interfaces_local as interfaces
+    from surrDAMH import runner_local
+    seen = []
+    original = interfaces.attach_error_model
+
+    def recording(evaluator, updater, heldout=None, use_training_snapshots=True):
+        seen.append(use_training_snapshots)
+        return original(evaluator, updater, heldout, use_training_snapshots=use_training_snapshots)
+
+    monkeypatch.setattr(interfaces, "attach_error_model", recording)
+    # a held-out set, so that the estimation is called (without one and without the flag it is skipped)
+    monkeypatch.setattr(runner_local, "LocalSurrogateManager",
+                        lambda **kwargs: LocalSurrogateManager(**{**kwargs, "error_model_heldout": _heldout()}))
+    _problem().run_sampling_local(_conf(tmp_path), [
+        Stage(algorithm="MH", proposal=RandomWalk(scale=0.8), max_evaluations=100),
+        Stage(algorithm="DAMH", proposal=RandomWalk(scale=0.8), max_evaluations=100, subchain_length=3,
+              surrogate_error_model=stage_flag)], surrogate_updater=_poly(1))
+    assert seen and set(seen) == {stage_flag}

@@ -76,6 +76,7 @@ then tunes it starting from the given value.
 | `RandomWalk` | `scale` | `float\|ArrayLike\|None` | `None` | Step in the prior's internal space: a scalar sd, a vector of per-parameter sds, or a covariance matrix. `None`: the covariance tuned by the previous adaptive random-walk stage, else the prior covariance scaled by `2.38²/d` (sd `1.0` + warning if the prior has no `get_covariance()`). | **yes** |
 | `RandomWalk` | `adaptive` | `bool\|None` | `None` | Tune `scale` online (shrinkage-regularised Haario covariance estimate + Robbins–Monro log-scale). `None` = `True` iff `scale` is `None`. `adaptive=True` with a `scale` starts tuning from that value; `adaptive=False` without a `scale` runs the whole stage at the default (a warning is printed). | **yes** |
 | `RandomWalk` | `target_rate` | `float\|None` | `None` | Acceptance rate the tuning aims at; `None` = `0.234` (the high-dimensional RWM optimum). | **yes**, when `adaptive=True` |
+| `RandomWalk` | `adapt_shape` | `bool` | `True` | 2026-11-19. `True`: the adaptive walk learns the covariance shape from the chain's posterior statistics and the scale. `False`: only the scale adapts; the shape stays the stage's starting covariance (`scale`, the carried covariance, or the prior-derived default) for the whole stage; the `adaptation_stats` columns `trace_C_over_d`/`shrinkage_delta` are then NaN. No effect with `adaptive=False`. Shrinkage target: a non-isotropic `scale` (unequal sds, or a matrix not proportional to `I`, e.g. a Laplace approximation) given to an ADAPTIVE walk is what the shape estimate is shrunk towards, `(1 − δ) C + δ s C0`, `s = tr(C0⁻¹C)/d`, `δ = min(1, 2d/n)`, instead of `(tr C/d) I`, so the first installs (`n ≥ 100`, `δ = 1` for `d ≥ 50`) keep the supplied shape. A carried-over covariance or the prior-derived default is never a target. | **yes**, when `adaptive=True` |
 | `PCN` | `beta` | `float\|None` | `None` | Step in `(0, 1]`. `None`: the value tuned by the previous adaptive pCN stage, else `0.5`. `beta=1` proposes an independent draw from the prior, so the acceptance probability is the likelihood ratio (a "prior-draw" component, e.g. inside a `Mixture`; low dimension only). Needs a Gaussian internal prior (`Normal`/`PriorIndependentComponents`). | **yes** |
 | `PCN` | `adaptive` | `bool\|None` | `None` | Tune `beta` online (Robbins–Monro on the logit of `β`); `None` = `True` iff `beta` is `None`. | **yes** |
 | `PCN` | `target_rate` | `float\|None` | `None` | `None` = `0.234`. | **yes**, when `adaptive=True` |
@@ -379,7 +380,7 @@ code path with a single row, which keeps its own adapted state exactly.
 
 `Stage.describe(index)` returns a short block listing every field with its **effective**
 value (after `__post_init__`'s silent corrections — the proposal spec is shown with all its own
-fields, e.g. `proposal=RandomWalk(scale=None, adaptive=True, target_rate=None)`), marking the
+fields, e.g. `proposal=RandomWalk(scale=None, adaptive=True, target_rate=None, adapt_shape=True)`), marking the
 posterior-affecting ones with `*` and appending `[note]` lines for the fields that do not apply
 to the stage as configured. `Problem.run_sampling()` and `run_sampling_local()` print one block
 per stage on rank 0 at start-up — see [`configuration.md`](configuration.md#configurationdescribe--stagedescribe).

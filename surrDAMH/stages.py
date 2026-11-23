@@ -405,7 +405,12 @@ class Stage:
             notes.append(f"{step_field}=None = carried from the last adaptive {type(spec).__name__} stage, else {default}"
                          + ("" if self.adaptive else " (fixed for the whole stage, with a warning)"))
         if step_field is not None and not self.adaptive:
-            notes.append("proposal not adaptive: target_rate is not used")
+            notes.append("proposal not adaptive: target_rate is not used"
+                         + (" (nor adapt_shape)" if isinstance(spec, _proposals.RandomWalk) and not spec.adapt_shape
+                            else ""))
+        if isinstance(spec, _proposals.RandomWalk) and spec.adaptive and not spec.adapt_shape:  # 2026-11-19
+            notes.append("adapt_shape=False: only the random walk's scale adapts, its covariance shape stays the "
+                         "starting one")
         if isinstance(spec, (_proposals.Block, _proposals.Mixture)):  # C2 (2026-10-12)
             kind = type(spec).__name__
             notes.append(f"{kind}({len(spec.proposals)} components, probabilities="

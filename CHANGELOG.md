@@ -864,6 +864,44 @@ earlier per-workstream layout; no entry's substance changed, only its grouping.
   Neutral on these 2-D setups (mild correlation; the differences are within the seed spread); the
   posterior matches the closed form in all. Pinned by `tests/unit/test_c1b.py` (20 tests).
 
+- **Error model estimated from the snapshots only when a stage uses it** (2026-11-18, note 42 A1).
+  `attach_error_model(evaluator, updater, heldout=None, use_training_snapshots=True)`; `run_COLLECTOR(...,
+  error_model_from_snapshots=True)` and `LocalSurrogateManager(..., error_model_from_snapshots=True)` take a
+  per-run flag, which `run_sampling` and `run_sampling_local` set to `any(stage.surrogate_error_model for
+  stage in stages)`. Flag on: unchanged (all snapshots + held-out set). Flag off with a held-out set: the
+  residuals of the held-out set alone (the updater's training arrays are not requested). Flag off without one:
+  no estimation, `evaluator.error_model = None`. What changes for users with no stage using the model:
+  `surrogate_quality.csv` columns `error_bias_norm`, `error_cov_trace` come from the held-out set alone, or are
+  NaN without one; the chain is unaffected (it never reads the model). The collector no longer evaluates
+  every snapshot after each retraining, so in MPI runs it retrains more often per unit of wall time, which can
+  change the surrogate's accuracy over time (and so acceptance rates) of timing-dependent runs. Local runs
+  are byte-identical (md5 of `sampling_output/` before/after, flag on and off). Tests:
+  `tests/unit/test_error_model.py`.
+
+- **Adaptive random walk: the shape estimate shrinks towards the user's starting covariance**
+  (2026-11-19). `PosteriorStatistics.shrunk_covariance(target=None, target_cholesky=None)`: with a
+  symmetric positive definite `target` `C0` it returns `(1 - delta) C + delta s C0 + 1e-6 s C0`,
+  `s = tr(C0^-1 C) / d` (the former shrinkage in `C0`'s coordinates, same `delta = min(1, 2d/max(n, n_seen))`;
+  the tuple's `tr C / d` entry unchanged); without a target the code path is unchanged (Hamiltonian
+  `mass="covariance"` and `exact_step_scale` still read it so). `GaussRandomWalk_adaptive` keeps the
+  covariance it is CONSTRUCTED with as `shrinkage_target` when it is not a multiple of the identity, and
+  uses it at every shape install (period boundary, `set_pooled_state`, the exact step's construction-time
+  install). `build_proposal` passes the stage spec's `RandomWalk.scale` at construction; a carried-over
+  covariance, the prior-derived default and the exact step's `RandomWalk()` are never targets.
+  **What changes for users:** only an ADAPTIVE random walk whose stage spec gives a NON-isotropic `scale`
+  (a vector of unequal sds, or a matrix not proportional to `I`, e.g. a Laplace approximation): before,
+  the first install (`n = 100`, `delta = min(1, 2d/100)`, i.e. 1 for `d >= 50`) replaced the supplied
+  shape by a multiple of the identity; now the shape stays proportional to the supplied matrix while
+  `delta = 1` and moves to the sample covariance as `delta` falls. A scalar `scale`, equal sds, `c I`
+  and `scale=None` (every default run) are byte-identical: md5 of all `sampling_output/` files except
+  `run_manifest.json` before/after for local runs (d = 6) of MH `RandomWalk()`, scalar and `c I` scale,
+  two adaptive stages, a continued run, DAMH with a polynomial updater (with and without an exact step),
+  `Hamiltonian(mass="covariance")` after MH, and a Mixture/Block stage. Measured (d = 50, Gaussian target
+  with condition number 9.9e4, `RandomWalk(scale=<exact covariance>, adaptive=True)` started from a target
+  draw, one seed): condition number of `L^-1 base_cov L^-T` (1 = exact shape) after the first install
+  9.4e4 before, 12.7 now; at 10 000 iterations 4.5e4 before, 56 now; acceptance over iterations 100-300
+  0.00 before, 0.20 now. Tests: `tests/unit/test_shrinkage_target.py`.
+
 ### Bug fixes
 
 - **`SamplingRun.write_report(observations=<number>)` failed for a single observation (2026-10-14).** With
@@ -1903,6 +1941,44 @@ earlier per-workstream layout; no entry's substance changed, only its grouping.
     new `versions/<stage>/rank%04d.csv` (same columns, one row per RECEIVED evaluator) is written when
     `Stage.installation` is set, so a chain's installed version maps to `surrogate_quality_test.csv`
     (row `k` = publication `k`) and the installation lag is readable.
+
+- **Evaluator hand-over through a file, behind a switch** (2026-11-18, note 42 Section 3).
+  `Configuration(evaluator_transfer="mpi"|"file", evaluator_transfer_dir=None)`, group "performance /
+  advanced", not posterior-affecting. `"mpi"` (default) is unchanged. `"file"`: the collector writes each
+  evaluator version once (`modules/evaluator_transfer.FilePublisher`, temporary name + `os.replace`, same
+  pickle protocol as mpi4py) to `<evaluator_transfer_dir or output_dir/sampling_output/surrogate_versions>/
+  run_<unique>/evaluator_v<version>.pkl` (directory mode 0700) and answers a chain's request with an
+  `EvaluatorToken(version, path)` on the same `TAG_EVALUATOR_OBJECT` message; `CommEvaluator_sampler`
+  resolves whatever arrives (`resolve_received_evaluator`: a token is read and unpickled, waiting up to
+  60 s for a file not yet visible, then a `RuntimeError` naming the path; an `Evaluator` or `None`
+  passes through). Number, order and tags of the MPI messages are unchanged; the token is made only for
+  a message that is really sent (new `CommEvaluator_collector.final_message_owed()`, used by
+  `terminate()`). A version file is deleted once no chain's last token names it; everything is removed
+  after the first end-of-run barrier (and at exit). No pickle-size check against `max_buffer_size` in
+  file mode. `"mpi_pull"` is reserved (`NotImplementedError`); other values raise `ValueError`. The local
+  runner accepts and ignores the field. What changes for users of `"file"`: the iteration at which a
+  version reaches a chain (earlier for a large evaluator), files in the transfer directory during the run;
+  every rank must see that directory under the same path (not tested on a cluster, a network file system
+  or OpenMPI; `docs/running.md`). `run_manifest.json` gains the two configuration keys. **New output
+  file of file-mode runs (decision D3):** `<output_dir>/sampling_output/surrogate_evaluator.pkl`, the pickled
+  `Evaluator` of the newest surrogate version (also when `evaluator_transfer_dir` points elsewhere), written
+  atomically with every new version file and, at the end of the run, with the collector's final version if no
+  chain received it; never deleted by the library; the evaluator only, not the updater state (no replacement
+  for `surrogate_checkpoint.pt` / `surrogate_training_data.npz`); load it with
+  `modules.evaluator_transfer.load_evaluator_backup(output_dir)`. A failed write prints one line and the run
+  goes on. Nothing is written with `"mpi"`. Tests:
+  `tests/unit/test_evaluator_transfer.py`, `tests/mpi/test_mpi_evaluator_transfer.py`.
+
+- **`RandomWalk(adapt_shape=True)`** (2026-11-19). `False` with an adaptive random walk: only the
+  scale (Robbins-Monro on `log_sigma`) adapts; `base_cov` keeps the starting covariance (the spec's
+  `scale`, the carried covariance or the prior-derived default) for the whole stage: no install at the
+  period boundaries, in `set_pooled_state` (the stage-end pooling still averages the effective scale) or
+  at construction. The `adaptation_stats` columns `trace_C_over_d` and `shrinkage_delta` are then NaN
+  (header unchanged). No effect with `adaptive=False` (describe note). A non-bool value raises
+  `ValueError`. Passed by the builder for bare, `Block` and `Mixture` random walks
+  (`GaussRandomWalk_adaptive(..., adapt_shape=True)`). `run_manifest.json` lists the new spec field;
+  default `True` is byte-identical otherwise. The carry-over format is unchanged (a following stage
+  starts from the carried `exp(2 log_sigma) base_cov`). Tests: `tests/unit/test_shrinkage_target.py`.
 
 ### Removed
 

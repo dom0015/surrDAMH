@@ -259,13 +259,16 @@ def error_model_for_evaluator(evaluator, training: tuple | None = None,
     return estimate_error_model(np.vstack(blocks))
 
 
-def attach_error_model(evaluator, updater, heldout: tuple | None = None) -> ErrorModel | None:
+def attach_error_model(evaluator, updater, heldout: tuple | None = None,
+                       use_training_snapshots: bool = True) -> ErrorModel | None:
     """
     Estimate the error model of a freshly built ``evaluator`` (the updater's snapshots + ``heldout``) and set
     ``evaluator.error_model`` (``None`` when unavailable). Returns it. Shared by the collector and the local
-    runner's ``LocalSurrogateManager``.
+    runner's ``LocalSurrogateManager``. With ``use_training_snapshots=False`` only ``heldout`` is used and the
+    updater's training arrays are not requested at all (fetching them copies every snapshot).
     """
-    model = error_model_for_evaluator(evaluator, training_snapshots_of(updater), heldout)
+    training = training_snapshots_of(updater) if use_training_snapshots else None
+    model = error_model_for_evaluator(evaluator, training, heldout)
     evaluator.error_model = model
     return model
 

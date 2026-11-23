@@ -625,6 +625,8 @@ class Problem:
                     surrogate_updater=surrogate_updater,
                     initial_snapshots=initial_snapshots,
                     surrogate_test_data=test_data,
+                    error_model_from_snapshots=any(bool(getattr(stage, "surrogate_error_model", False))
+                                                   for stage in stages),
                 )
                 if _save_surrogate_state:
                     _save_surrogate_state_of(surrogate_updater, conf.output_dir)

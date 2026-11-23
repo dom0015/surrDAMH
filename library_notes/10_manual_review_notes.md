@@ -1628,3 +1628,260 @@ complete; robust pre-rejects ~70 %, fast ~20 %; posterior means differ at the Mo
     + `exact_step_scale` raises also on an MH stage (treated as a user error, not reset). Not verified: a real
     NN-collector run where versions arrive faster than the coin (the MPI test installed 101/101 received versions);
     efficiency of any of it (paper §8). Section 6.5 of the paper rewritten to the interface (PLAN.md 2026-10-23).
+26. **Paper Section 8 rework (2026-11-10/11; note `40_section8_redesign_2026-11-10.md`; nothing in the library changed).
+    Flagged for review:** (a) *Step size in non-adaptive Hamiltonian stages.* The mass matrix is re-estimated at the start
+    of every stage (`process_SAMPLER.py:142–147`, `proposal_builder.py:107–126, 220`), but a non-adaptive stage uses the
+    carried step size unscaled (`proposal_builder.py:212–214`); only an adaptive stage rescales it by
+    (det M_new / det M_old)^{1/(2d)} (`proposal_builder.py:238–257`). On P1 the frozen samplers therefore run with a step
+    of about 0.08 instead of 0.25 (about 20 instead of 6–8 leapfrog steps per trajectory, sub-chain acceptance 0.99,
+    production wall time per exact evaluation 26–27 ms against 11.5–13.5 ms). Costs surrogate evaluations only.
+    **Decision for the author:** rescale the carried step also for non-adaptive stages (changes the behaviour of every
+    frozen Hamiltonian stage after a mass change; needs the evidence rule) or keep and document. (b) *Network of a frozen
+    stage after a randomised-installation stage:* the stage start installs the newest version received
+    (`algorithms.py:713–728`, `communication.py:329–332`), which may never have been installed in the previous stage
+    (`algorithms.py:944–960`); intended? It makes the tail ESS blind to the installation lag (paper §8.1 now says so).
+    (c) *Step log under deferred adaptation:* `adaptive_stats` has one row per 10 dual-averaging updates, so with rare
+    installations ((3, 1): 2 rows per chain, (1, 1): 0.5) the live step size cannot be reconstructed, and a chain with
+    fewer than 10 updates writes no file. A row per installation would fix it (output-format change). (d) *Errors in the
+    old report* `pdf_reports/paper_experiments_2026-10-23/report.pdf` (not corrected; superseded by paper §8): the text
+    of tab:B8y / note 39 §19 omits the F1 d = 30 small-w crossings of tab:B8a; tab:B2-K10 quotes the lazy-chain value
+    0.76 (τ at w = 0.2) where τ at w = 0 gives 0.74. The `proposal_builder.py` lines under (a) were re-read by the manager on 2026-11-11; the
+    other line numbers are as reported by the verifying agent.
+27. **Production-readiness check for a d = 80, 1 s model (2026-11-13; nothing in the library changed).** Four delegated
+    checks: MPI/solver robustness audit (with four confirmation runs), d = 80 scaling audit, sweep of the open items,
+    and an empirical run. *Verified automatically:* `pytest tests/unit tests/validation -q` 901 passed, 1 skipped
+    (reason not looked up); `pytest tests/mpi -q -m mpi` 62 passed (`pytest.ini` deselects MPI tests by default); Auto
+    robust/fast on an 80-parameter linear-Gaussian toy with 20 observations, 4 chains, 39 748 exact evaluations: both
+    finish, sample sd / exact sd median 0.74 (robust, not converged) and 0.97 (fast), `write_report` works (106.5 s);
+    1 s sleep solver, 8 chains, 328 evaluations: in-sampler solver 41.5 s (ideal 41 s), solver pool 82.0 s (cause not
+    found). Scripts and runs were in the session scratch folder (not kept in the repository).
+    **[bug]** (a) Snapshots are received with `irecv` without a buffer (`communication.py:558, 605`), so mpi4py's 32 KiB
+    default applies: at 80 parameters a snapshot with about 3 997 or more float64 observations aborts the job ("Message
+    truncated"; measured by the audit agent, code lines re-read by the manager). (b) Non-finite observations returned
+    with tag >= 0 are rejected but still sent to the collector (`algorithms.py:563–566`, only `tag < 0` is filtered); the
+    network updater skips non-finite rows, the polynomial updater raised "Input y contains NaN" and the job aborted.
+    (c) `SamplingRun.load` + `continue_sampling` resumes from a killed run without a warning (`finished_at` is never
+    checked); the partial stage stays in the lineage next to the continued one, both starting from the same state; a
+    kill during stage 0 gives `FileNotFoundError`. (d) `check_tag_upper_bound` sits under the `_auto` branch
+    (`core.py:550–559`), so plain runs skip it. (e) `RBFUpdater` default `max_neighbors=50` fails for d >= 50 (scipy
+    needs at least d + 1 points for degree 1); polynomial surrogate raises its degree to 3 above 91 881 snapshots at
+    d = 80 (design matrix about 67 GB, computed not run). (f) Shape of the observations is checked only on the first
+    evaluation of a stage; a later length-1 result broadcasts silently in `Normal.logpdf`. (g) Local mode with
+    `(None, tag < 0)` hits an `AssertionError` (`algorithms.py:356`); pool mode substitutes zeros.
+    **[decide]** (h) No per-evaluation timeout and no stall guard (C4 postponed): a hung solver or a stage with nearly
+    all proposals pre-rejected never ends unless `time_limit`/`max_samples` is set; make `time_limit` mandatory in
+    practice or implement C4. (i) The trained surrogate is never checkpointed by a plain run and `raw_data` stores
+    physical-space parameters while `surrogate_initial_training_data` expects internal ones, with no helper; a killed
+    job loses the network. (j) Report diagnostics: "overall" ESS is the mean over parameters, R-hat is not split, the
+    acceptance grade (10–50 %) mislabels Hamiltonian DAMH; at d = 80 a minimum-ESS verdict is needed. (k) Sampler ranks
+    busy-wait while waiting for the pool (78–99 % CPU measured in pool mode).
+    **[read]** (l) `library_notes/README.md:23–25, 81` still list findings 2.7 and 2.10 as open; the audit reports both
+    fixed in code (`communication.py:351–353`, `core.py:1256–1262`; not re-read by the manager). (m) `docs/running.md:388`
+    contradicts `:282–284` on which updaters can save state (not re-read by the manager). (n) Untested: any d = 80
+    posterior informed in all directions, OpenMPI/SLURM, a spawned child killed by a signal, the cause of the 2× pool
+    overhead, collector load with 10^5 snapshots and the error model on.
+    (o) *Suggested production layout, smoke-run by the manager 2026-11-16* on the same 80-parameter linear toy (8 chains +
+    collector, in-sampler solver, network (128, 128), `min_snapshots_initial=800`, continuous retraining): MH adaptive
+    random walk 1000 (burn-in) -> DAMH-SMU 3000 (burn-in; Hamiltonian `dimension_robust`, `mass="covariance"`, T = 3,
+    jitter 0.5, target 0.9, sub-chain 5, audit 0.05) -> DAMH-SMU 5000 with `RandomisedInstallation(10, 1)` + prior
+    step 0.05 -> frozen DAMH 5000 with a fixed-scale exact random-walk step 0.05 (`exact_step_scale=1.0`). Finished in
+    391 s (28 ms per exact evaluation in total); stages 2 and 3 against the closed form: sample sd / exact sd
+    0.992–1.011, |mean error| / sd at most 0.017; prior step accepted 0 of about 2 000; exact random-walk step accepted
+    22–29 %; 28–34 of 115–124 received versions installed per chain; out-of-box proposals 5–14 per chain in stage 1
+    only. Linear forward map, so the surrogate is nearly exact: this checks the mechanics, not the efficiency on a
+    nonlinear model. **[decide]** target 0.9 (note 29, grid edge), schedule (10, 1) (note 40, not adopted by the author)
+    and the prior step in production are the manager's choices.
+
+28. **Retrained surrogates reach the chains late (report `41_evaluator_transfer_delay_report_2026-11-17.md`; assessed
+    2026-11-17 at 7072522; nothing in the library changed).** Session-only scripts and logs:
+    `/tmp/claude-0/-workspaces-surrDAMH/2c89c1d4-38b3-4a87-bcb2-da41a61d3c15/scratchpad/transfer_toy/` (delegated, Opus;
+    the manager re-ran the unchanged baseline) and `.../scratchpad/collector_pass/time_pass.py` (manager).
+    *Confirmed.* The mechanism is in the code as described: one `irecv` per chain polled by one `get_status()` per outer
+    iteration (`communication.py:290–296`, `algorithms.py:915, 952`), one pickled `isend` per chain
+    (`communication.py:453–459`). The toy reproduces in this container (MPICH 4.3.1 ch4:ofi, mpi4py 4.1.1, 32 cores):
+    775 785 B needs 50 polls with 1 receiver and 50–232 polls with 12 (manager's rerun: round 1 50–191, round 2
+    139–232); 118 000 B with 12 receivers 10–14 polls; the count of polls, not the wall time, is what matters (poll
+    period 0.5 s gives the same counts).
+    **[bug]** (a) *The collector's pass is slow because of the error model.* `attach_error_model`
+    (`process_COLLECTOR.py:369`) evaluates every retrained network on ALL stored snapshots on the CPU: measured here
+    1.7–2.0 s per call for the report's network (137 → 256³ → 100) and 69 490 snapshots on one thread, 0.18–0.20 s at
+    10 000 (linear in the snapshot count; forward pass 0.8 s of it). This is the report's unexplained 1.7 s per pass.
+    It runs for every trained version (334 in the report) although only 42 were sent, and the model is used only by
+    stages with `surrogate_error_model=True` and by two columns of `surrogate_quality.csv`. (b) *Both ends limit the
+    transfer.* With a sender loop of 1.8 s (12 MPI calls per pass in the toy) the 12 messages are delivered one after
+    the other, 9.6–88.5 s (191–1766 polls at 0.05 s); sleeping and computing in the sender give the same numbers. A fix
+    on the chain side alone therefore does not work when the collector is slow.
+    *Measured fix variants (12 receivers, 775 785 B; polls after the send, min/median/max):*
+    | variant | sender period 0.02 s | sender period 1.8 s |
+    |---|---|---|
+    | as now | 49 / 144.5 / 218 | 191 / 982.5 / 1766 |
+    | chain: `iprobe`, then blocking `recv` | 2 / 2 / 20, blocked ≤ 0.98 s | chain blocked in `recv` 9–81 s |
+    | chain: repeat `get_status()` for 2 ms (20 ms) | 1 / 10.5 / 20 (1 / 8 / 15) | 35 / 883 / 1730 (27 / 656 / 1234) |
+    | raw buffer instead of pickle | 49 / 159.5 / 190 | 210 / 1013.5 / 1763 |
+    | collector: blocking `send` (+ probing chain) | 2 / 2 / 3, collector stalls one chain poll per send | 2 / 2 / 2, same stall |
+    | file under `/dev/shm` + one small message | 1 / 1 / 3, read ≤ 1 ms | 1 / 1 / 1, read ≤ 1.1 ms |
+    **[decide]** (c) Manager's proposal, in this order: (1) build the error model only for a version that is actually
+    sent and only when some stage uses it (or on a subsample / every k-th version for the monitoring columns) — changes
+    the number of optimizer steps per wall time, hence the surrogate accuracy, and two CSV columns; (2) hand the
+    evaluator over through a file (one file per version under the run's output directory or a configurable directory
+    such as `/dev/shm`, atomic rename) and send only the version number by MPI — the MPI message on
+    `TAG_EVALUATOR_OBJECT` changes in both roles, the output directory is already assumed shared by all ranks, and the
+    file doubles as the surrogate checkpoint missing in item 27(i); keep the present path as an option. Not preferred:
+    the blocking receive (unbounded freeze of a chain when the collector is slow, e.g. polynomial/RBF training) and the
+    blocking send (stalls training; extrapolated to about 2 s per chain with a 2 s forward model, not measured).
+    A smaller message gives little: 192 612 float32 weights are 770 448 of the 775 785 bytes.
+    *Not checked:* a network or parallel file system (latency, visibility of a renamed file on another node), a
+    multi-node run, OpenMPI, the real collector (its number of MPI calls per pass was estimated from the code, not
+    counted), the effect of the delay on the efficiency of a real run. The chain law is unaffected by the delay (a
+    version is still installed only between sub-chains).
+    *Added 2026-11-18 (manager, same toy directory, `v6_handshake.py`, logs `logs/v6_c*.log`):* (d) **two-phase
+    hand-over, MPI only** — the collector announces a new version with a one-number message, the chain sees it at its
+    poll, answers "ready" and blocks in `recv`, the collector serves it at its next pass with a blocking `send`.
+    12 receivers, 775 785 B, 36 receipts per case: announcement seen 1 poll after it was sent (max 5 in one case); the
+    chain blocked 0.012 / 0.042 / 0.080 s (min / median / max) at sender period 0.02 s, 0.175 / 0.213 / 0.418 s at
+    0.2 s, 1.767 / 1.801 / 3.602 s at 1.8 s, i.e. one sender pass, occasionally two; the blocking send took
+    1.4–5.2 ms median, 27 ms at most, under 0.07 s for all 12 chains. Needs no file system, so it is the candidate for
+    a cluster; the chain's wait is bounded only by the collector's pass, so (c)(1) comes first and long trainings
+    (polynomial, RBF) must serve waiting chains in between. (e) **Message size:** the pickled evaluator of the report's
+    architecture is 775 823 B, zlib 713 341 B, lzma 709 828 B (8 % less); float16 weights halve it, with a largest
+    prediction change of 9.7e-4 at a mean |prediction| of 0.50 on a network trained for 500 steps on synthetic data
+    (one case); the weight change after 500 steps compresses no better (709 794 B).
+    (f) **By network size** (137 parameters, 100 observations; toy with 12 receivers, poll 0.05 s, sender 0.02 s, 24
+    receipts each, logs `logs/size_*`; error model by `.../scratchpad/collector_pass/time_arch.py`, one CPU thread):
+    | hidden layers | pickled B | polls as now (min / median / max) | two-phase: polls, chain wait at a 0.2 s pass | error model at 69 490 (10 000) snapshots | held-out 256 points only |
+    |---|---|---|---|---|---|
+    | (64, 64) | 84 283 | 7 / 7 / 8 | 1, 0.15–0.36 s | 0.74–0.93 s (0.03–0.06 s) | 0.6 ms |
+    | (128, 128) | 194 628 | 14 / 15 / 23 | 1, 0.15–0.36 s | 0.73–0.91 s (0.06 s) | 0.8 ms |
+    | (256, 256) | 513 631 | 34 / 77 / 100 | 1, 0.15–0.36 s | 0.95–1.10 s (0.06–0.09 s) | 1.0–1.4 ms |
+    | (256, 256, 256) | 777 660 | 50 / 152.5 / 219 | 1, 0.16–0.37 s | 1.03–1.29 s, earlier run 1.7–2.0 s (0.07–0.08 s) | 1.3–1.4 ms |
+    | (512, 512, 512) | 2 596 286 | 161 / 1060.5 / 1253 | 1, 0.16–0.38 s | 1.68–1.93 s (0.14–0.15 s) | 3.5 ms |
+    One receiver: 7 polls at 80 000 B, 161 at 2 600 000 B (about size / 16 384 + 2). The file variant was measured at
+    775 785 B only. **[decide]** with the two-phase hand-over a chain that takes every version waits one collector pass
+    per outer iteration (1.8 s on a 2.2 s iteration today), so either (c)(1) first and a limit on how often a chain
+    asks, or the body is requested only when the installation rule decides to install. *Ergodicity:* the error model
+    enters only the surrogate likelihood (`algorithms.py:318–324, 847–870`); the exact stage and the target are
+    untouched; under adaptation it is one more component of the surrogate index, changed only at installations. With
+    `surrogate_error_model=False` the chain never reads it (`_surrogate_likelihood_for` returns the exact likelihood
+    object), so not computing it changes only the columns `error_bias_norm`, `error_cov_trace` of
+    `surrogate_quality.csv` (NaN), the local runner's `error_model_history`, the pickled size (about 1.7 kB) and the
+    collector's timing. Not re-read: whether the paper's containment argument covers a bias and covariance estimate
+    without the prior step.
+    (g) *Plan written 2026-11-18:* `42_evaluator_handover_and_error_model_plan_2026-11-18.md` (author: both hand-over
+    variants behind a switch, file variant first; error on the held-out set when no stage uses the model). Toy check
+    for it (`v5b_token.py`, logs `logs/v5b_*`): a pickled token through today's `irecv(buf=...)` is available at the
+    first poll after the send (4 runs of 36 receipts; at most 2 polls, in one run), file read 0.3–1.6 ms from
+    `/dev/shm` and from disk.
+    **[decide]** D1–D7 in Section 9 of the plan.
+    (h) *Implemented 2026-11-18 (uncommitted), at the author's request "everything needed for
+    `surrogate_error_model=False` and `evaluator_transfer=file`":* plan steps A1 and B; record and evidence in
+    Sections 10–11 of the plan. Stage of the reported size (12 chains, network 256³, 69 490 snapshots, 240 s, one
+    run each, `.../scratchpad/realsize/`): versions received per chain 8 (7–10) in `"mpi"` mode against 144
+    (110–165) in `"file"` mode, i.e. every 200 against every 12 outer iterations; versions published by the collector
+    222–223 without against 132–149 with the all-snapshots error model. **[read]** the plan's token-at-`terminate`
+    step was wrong (it could release a file a chain had not read); fixed by `CommEvaluator_collector.final_message_owed()`.
+    **[decide]** choices made without the author: default `"mpi"`, directory under `output_dir`, nothing kept at the
+    end of the run, an unreadable file raises after 60 s; A2, A3, `"mpi_pull"` not implemented. **[bug]** minor: a run
+    ended by `MPI_Abort` in file mode leaves an empty `surrogate_versions/run_*` directory.
+    (i) *Backup of the newest surrogate, implemented later on 2026-11-18 at the author's request (D3):* file mode
+    keeps `sampling_output/surrogate_evaluator.pkl` up to date during the run and at its end
+    (`load_evaluator_backup(output_dir)`); plan Section 10.6. A run killed with SIGKILL after 75 s left a loadable
+    backup of version 192. **[decide]** manager's choices: name and place, file mode only (an `"mpi"` run still saves
+    nothing of the surrogate, item 27(i)), file mode 0600. **[read]** during this work another session was running
+    `toy_examples/tmp_paper_section8_2026-11-10/scripts/run_case.py` from the same working tree: runs started after
+    step A1 use the changed collector (no all-snapshots error model without an error-model stage, hence more
+    retrainings per unit of time than the earlier runs of that campaign).
+
+29. **Paper Section 8 after the independent review (2026-11-16/18; note `40_section8_redesign_2026-11-10.md`, Section 8;
+    nothing in the library changed by this work).** 42 runs R1/R2 on the diffusion problem, tables in
+    `toy_examples/tmp_paper_section8_2026-11-10/analysis/review_2026-11-16/efficiency/eff_tables.md`.
+    (a) **[read]** *Prior proposals in the training set.* With the exact prior step at w = 0.05 the tail second-stage
+    acceptance is lower by 0.041–0.050 in all six pairs whose network is trained in the production stage, and unchanged
+    (+0.002 ± 0.003) when the network is frozen; the tail efficiency falls by 18–26 % against 9 ± 6 % (lazy-chain
+    prediction 7 %). Hypothesis, not tested: the always rejected prior draws (outputs normalised by the noise sd, so
+    their residuals are large) take accuracy from the posterior region. **[decide]** an option to leave the
+    exact-step evaluations out of the training set, or to down-weight them, and the 12-run test of it (validity of the
+    sampler does not depend on the training set).
+    (b) **[read]** *Step size.* The carried step used unscaled by non-adaptive stages (item 26) is a third of the step
+    tuned to acceptance 0.8 and is not less efficient per exact evaluation (ratios 0.99 and 1.13 with the prior step,
+    1.05 and 1.36 without; three times as many leapfrog steps; confounded with 1.4–1.9 times as many network versions).
+    **[decide]** whether the target 0.8 is the right default inside a delayed-acceptance sub-chain, where the cost is
+    counted in exact evaluations; a designed test would vary the target (0.8, 0.9, 0.95) with the step rescaled to the
+    stage's mass matrix.
+    (c) **[read]** *Collector throughput.* Same jobs and seeds with the collector of item 28(h) against the committed
+    one (15 runs): 14 400 against 4 700 versions per production stage, second-stage acceptance +0.011 ± 0.002 in the
+    tail, tail efficiency +0.025 ± 0.019, production-stage error −0.55 ± 0.32 ·10⁻³
+    (`.../efficiency/t3_collector_pairs_stdout.txt`).
+    (d) **[read]** *Process.* The 24 runs of this batch that were started after the collector change of item 28(h)
+    were set aside (`runs/_changed_collector_2026-11-18/`) and re-run from `git archive 7072522 surrDAMH` placed first
+    on `PYTHONPATH`. A campaign that imports the working tree is exposed to every edit of another session.
+
+29. **Adaptive random walk: shrinkage towards the supplied covariance, and `adapt_shape` (2026-11-19, implemented at
+    the author's request, uncommitted).** Origin: instructions from another session (start from a fit, d = 137): the
+    first shape install replaced a supplied covariance by a multiple of the identity. The author chose the two
+    smallest of the proposed changes; delegated (Opus), diff read by the manager.
+    *Done.* (a) `PosteriorStatistics.shrunk_covariance(target=None, target_cholesky=None)`: with a target `C0` it
+    returns `(1 − δ) C + δ s C0 + 1e-6 s C0`, `s = tr(C0⁻¹C)/d`, same δ rule; without one the old code path,
+    untouched (Hamiltonian mass and exact-step scale still call it so). `GaussRandomWalk_adaptive` keeps the
+    covariance it is constructed with as target unless it is exactly `c·I`; `build_proposal` passes the stage
+    spec's `scale` at construction, a carried-over or prior-derived start goes only through `set_covariance` and is
+    never a target. (b) `RandomWalk(adapt_shape=True)`; `False` = only the scale adapts, none of the three install
+    sites changes the shape; `adaptation_stats` columns `trace_C_over_d`, `shrinkage_delta` are then NaN.
+    *Evidence (agent):* 10 deterministic local configurations byte-identical before/after (default and scalar-scale
+    adaptive MH, `c·I`, two stages, continuation, DAMH sub-chain, construction-time install, Hamiltonian
+    `mass="covariance"`, Mixture + Block); scripts in the session scratchpad `.../scratchpad/impl_rw/`. Gaussian
+    target with condition number 9.9e4, walk started with the exact covariance, one seed; shape error = condition
+    number of `L⁻¹ base_cov L⁻ᵀ` (1 = exact), acceptance over the preceding window:
+    | d | iteration | before: shape / acceptance | after, `adapt_shape=True` | after, `adapt_shape=False` |
+    |---|---|---|---|---|
+    | 50 | 150 | 9.36e4 / 0.000 | 12.7 / 0.196 | 1.0 / 0.137 |
+    | 50 | 1000 | 8.75e4 / 0.070 | 58.3 / 0.211 | 1.0 / 0.230 |
+    | 50 | 10000 | 4.53e4 / 0.264 | 55.8 / 0.239 | 1.0 / 0.233 |
+    | 137 | 150 | 9.90e4 / 0.000 | 1.0 / 0.216 | 1.0 / 0.216 |
+    | 137 | 1000 | 9.80e4 / 0.019 | 75.0 / 0.243 | 1.0 / 0.229 |
+    | 137 | 10000 | 8.62e4 / 0.272 | 312 / 0.237 | 1.0 / 0.239 |
+    Tests: new `tests/unit/test_shrinkage_target.py` (28); MPI `-k "posterior or continuation or paper"` 22 passed
+    (agent); full default suite: 981 passed, 1 skipped, 68 deselected (manager).
+    **[read]** behaviour change, deliberate: an ADAPTIVE random walk given a non-isotropic `scale` now behaves
+    differently from the first install on. `tests/unit/test_auto.py:276` and `docs/stages.md` pin the spec's repr,
+    which gained `adapt_shape=True`; the manifest's proposal entry gains the key.
+    **[decide]** (c) with `adapt_shape=True` the learned estimate still degrades a perfect start (312 at d = 137
+    after 10 000 iterations): δ counts iterations, not effective samples — the postponed step "count accepted moves
+    when a target is given". (d) The target is not carried to later stages (about 15 lines, but a carry-over file
+    format change). (e) A non-isotropic prior's default start is not a target (making it one would change default
+    runs). (f) Exact-equality isotropy test: an "almost `c·I`" matrix is a target (differs from the old path by
+    rounding only). Not done from the original five points: `warmup = max(100, 2d)`, mid-stage sharing of
+    statistics, gain restart at a shape change, `warmup`/`period` in the spec.
+    *Not tested:* multi-rank pooling with a target beyond the unit test, DAMH with a non-isotropic `scale` end to
+    end, more than one seed, the real model.
+
+30. **Production-like test on a synthetic model (2026-11-20, manager, at the author's request; nothing changed in the
+    library).** Script and outputs (session-only):
+    `/tmp/claude-0/-workspaces-surrDAMH/2c89c1d4-38b3-4a87-bcb2-da41a61d3c15/scratchpad/prodlike/` (`run_prodlike.py`,
+    `log_file.txt`, `log_mpi.txt`, `run_file/`, `run_mpi/`); `mpiexec -n 13 python -m mpi4py run_prodlike.py <name>
+    <file|mpi> 2.2 300 600`. Shaped like the run of note 41: 137 parameters, 100 observations (`tanh(A u)`, 2.2 s
+    sleep), 12 chains + collector, solver inside the sampler, network 256³ with the reported training settings on
+    the GPU, 69 490 initial snapshots, chains started from the Gauss–Newton approximation around the fit. Stage 0:
+    MH 300 s, adaptive random walk with that covariance and `adapt_shape=False` (burn-in). Stage 1: DAMH 600 s,
+    Hamiltonian as reported (step 0.01, `dimension_robust`, mass 1, T = 1.5708, jitter 0.5, sub-chain 1),
+    continuous retraining, `RandomisedInstallation(10, 1)`, prior exact step 0.05. One run per mode, same seeds.
+    | | `"file"` | `"mpi"` |
+    |---|---|---|
+    | exact evaluations per chain, stage 0 / stage 1 | 136 / 268 | 136 / 268 |
+    | versions received per chain in stage 1 (min / median / max) | 267 / 267 / 268 | 1 / 1 / 2 |
+    | outer iterations between receipts (median, max) | 1, 2 | 160, 165 |
+    | installations per chain (median) | 45 | 1 |
+    | DAMH acceptance per chain (min / median / max) | 0.766 / 0.797 / 0.840 | 0.131 / 0.412 / 0.612 |
+    | versions published by the collector in 900 s | 15 827 | 15 770 |
+    | test RMSE of the last version | 0.0029 | 0.0032 |
+    | backup `surrogate_evaluator.pkl` | written | not written (by design) |
+    Both: 0 failures, 0 non-finite or out-of-box proposals, prior step accepted 0 of 161, pre-rejected at most 1 per
+    chain, MH acceptance 0.118–0.213 after 136 iterations (scale still adapting), total throughput 5.4 exact
+    evaluations per second, transfer directory removed. The `"mpi"` run reproduces note 41 (one version per chain in
+    10 minutes). Not a statement about the real model: synthetic forward map, one run per mode, no posterior check.
+    *Added the same day: `adapt_shape=True` against `False` in the MH stage* (`run_prodlike_shape.py`, `analyse_shape.py`,
+    `run_shape1/`, `run_shape0/`; solver sleep 0.1 s so that 420 s give 4 170 iterations per chain; both runs side by
+    side, one each): both finished without errors. Acceptance per third of the stage (median over chains)
+    0.234 / 0.227 / 0.238 with shape adaptation, 0.231 / 0.232 / 0.233 without; mean squared jump per iteration in
+    Laplace-whitened coordinates, per dimension, 1.06e-2 / 0.97e-2 / 0.98e-2 with, 1.01e-2 / 1.04e-2 / 1.03e-2
+    without (about 6 % smaller with shape adaptation in the last two thirds); final shrinkage weight δ = 0.066.
+    The whitening uses the Gauss–Newton matrix, not the true posterior covariance, which is unknown here.

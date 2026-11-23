@@ -10,7 +10,8 @@ optionally, to provide gradients for Hamiltonian-family proposals). Two roles:
   `min_snapshots_to_update`.
 - **`Evaluator`** is what a sampler actually calls; produced by `Updater.get_evaluator()`
   and picklable so it can be shipped from the collector to every sampler rank over MPI
-  each time it changes.
+  each time it changes (with `Configuration.evaluator_transfer="file"` the same pickle is
+  written to a file by the collector and unpickled from it by every sampler, 2026-11-18).
 
 ## The contract (WS6, implemented)
 

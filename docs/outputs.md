@@ -26,14 +26,23 @@ sampling_output/
   adaptive_stats/<stage.name>/rank%04d.csv  one row per adaptation period                                (header row; adaptive=True stages only)
   carry_over/<stage.name>.npz              carry_over__*, summary__*                                    (one file per stage since C1 (before: per adaptive stage), no rank suffix; written once by sampler rank 0 / run_sampling_local)
   last_sample/<stage.name>/rank%04d.npz    parameters (float64), no_parameters                          (one file per chain, written after each stage)
-  surrogate_quality.csv                    snapshots_total, batch_size, rmse, max_abs_error, error_bias_norm, error_cov_trace   (header row; collector only; the last two appended 2026-10-09, S1: ||eps|| and tr(Sigma_surr) of the error model carried by the monitored evaluator, NaN when it has none)
+  surrogate_quality.csv                    snapshots_total, batch_size, rmse, max_abs_error, error_bias_norm, error_cov_trace   (header row; collector only; the last two appended 2026-10-09, S1: ||eps|| and tr(Sigma_surr) of the error model carried by the monitored evaluator, NaN when it has none; when no stage has surrogate_error_model=True the model comes from the held-out set alone, so NaN without a held-out set, 2026-11-18)
   surrogate_quality_test.csv               update_index, snapshots_total, n_test, max_log_posterior, rmse, max_abs_error, weighted_rmse, weighted_mean_abs_error, weighted_ess   (header row; collector only; weighted_ess added 2026-09-18, finding S10 -- effective sample size of the posterior weights, Kish's formula; equals n_test when no weights are supplied)
   run_manifest.json                        see "Run manifest" below
+  surrogate_evaluator.pkl                  pickled `Evaluator` of the newest surrogate version             (only runs with evaluator_transfer="file" and a collector; written at every new version during the run and at its end, 2026-11-18; see below)
+  surrogate_versions/run_*/evaluator_v<k>.pkl  pickled evaluator versions                               (only DURING a run with evaluator_transfer="file" and the default evaluator_transfer_dir; removed at the end of the run, 2026-11-18)
 solver_output/rank<k>/                     solver-defined scratch directory
 post_processing_output/
   summary.csv, report_extended.html, best_fit_solver_visualization_*.png    (written by SamplingRun.write_report)
   selection.json                                                          (the (stage, chain) mask and burn-in, see "Selection mask" below)
 ```
+
+`surrogate_evaluator.pkl` (2026-11-18) is the `Evaluator` only, not the updater's training state, so
+it does not replace the continuation files `surrogate_checkpoint.pt` / `surrogate_training_data.npz`.
+It takes parameters in the space the surrogate was trained in (`Configuration.transform_before_surrogate`:
+internal standardized parameters by default, physical parameters if `True`). Load it with
+`surrDAMH.modules.evaluator_transfer.load_evaluator_backup(output_dir)`; it is written atomically and
+never deleted by the library, also when `evaluator_transfer_dir` points elsewhere.
 
 `<stage.name>` is `alg%04d_<MH|MH-adaptive|DAMH|DAMH-SMU>` (`stages.stage_name`), e.g.
 `alg0000_MH`, `alg0001_DAMH-SMU`. The **leading `alg%04d` index is authoritative**: readers
@@ -197,7 +206,8 @@ sub-chain probabilities. For the random walk,
 hold `warmup=100` states, where the covariance is not yet re-estimated (the Robbins–Monro
 `log_sigma` runs from the first call). Since C1 (2026-10-11) the statistics are the chain's
 persistent ones (`docs/stages.md`, "Posterior statistics"): in a later adaptive random-walk stage
-they are already informative and the first row has a value. The Hamiltonian's `m` counts *sub-chain* steps in a DAMH stage, so it advances
+they are already informative and the first row has a value. With `RandomWalk(adapt_shape=False)`
+(2026-11-19) the shape is never re-estimated and both columns are `NaN` in every row. The Hamiltonian's `m` counts *sub-chain* steps in a DAMH stage, so it advances
 by `subchain_length` per outer iteration.
 
 For a `Block`/`Mixture` stage with an adaptive sub-proposal (C2, 2026-10-12) the file holds the trace

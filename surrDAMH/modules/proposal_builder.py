@@ -270,9 +270,14 @@ def _build_simple(spec, no_parameters: int, prior: Distribution, seed: int, carr
         return proposal
     assert isinstance(spec, RandomWalk), type(spec)
     if spec.adaptive:
-        # C1: the shape is estimated from the chain's shared posterior statistics (None = private)
+        # C1: the shape is estimated from the chain's shared posterior statistics (None = private).
+        # 2026-11-19: the spec's own scale is passed at construction, where a non-isotropic one
+        # becomes the shape's shrinkage target; a carried or prior-derived start is set only by
+        # set_covariance below and is never a target. adapt_shape=False: only the scale adapts.
+        start = {} if spec.scale is None else {"sd_or_cov": spec.scale}
         my_Prop = proposals.GaussRandomWalk_adaptive(no_parameters=no_parameters, seed=seed,
-                                                     statistics=statistics, **adaptive_kwargs)
+                                                     statistics=statistics, adapt_shape=bool(spec.adapt_shape),
+                                                     **start, **adaptive_kwargs)
     else:
         my_Prop = proposals.GaussRandomWalk(no_parameters=no_parameters, seed=seed)
     sd_or_cov = spec.scale

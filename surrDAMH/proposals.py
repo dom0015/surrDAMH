@@ -46,16 +46,30 @@ class RandomWalk:
             ``scale`` starts tuning from that value; ``adaptive=False`` without a ``scale``
             runs the whole stage at the default (a warning is printed).
         target_rate: acceptance rate the tuning aims at; ``None`` = 0.234.
+        adapt_shape: ``True`` (default): the adaptive walk learns the covariance SHAPE from the
+            chain's posterior statistics as well as the scale. ``False``: only the scale is
+            tuned and the shape stays the one the stage starts with (``scale``, the carried
+            covariance, or the prior-derived default) for the whole stage (2026-11-19). No
+            effect with ``adaptive=False``.
+
+    A non-isotropic ``scale`` matrix or vector of unequal sds given to an ADAPTIVE walk (e.g. a
+    Laplace approximation of the posterior covariance) is also the target the shape estimate is
+    shrunk towards while few states have been seen (2026-11-19); a scalar ``scale``, equal sds or
+    a multiple of the identity shrink towards the identity as before.
     """
     scale: float | npt.ArrayLike | None = None
     adaptive: bool | None = None
     target_rate: float | None = None
+    adapt_shape: bool = True
 
     needs_gradients = False  # class attribute, not a field
 
     def __post_init__(self) -> None:
         if self.adaptive is None:
             self.adaptive = self.scale is None
+        if not isinstance(self.adapt_shape, (bool, np.bool_)):
+            raise ValueError(f"RandomWalk.adapt_shape must be True or False, got {self.adapt_shape!r}")
+        self.adapt_shape = bool(self.adapt_shape)
         _warn_unused_target_rate(self)
 
 

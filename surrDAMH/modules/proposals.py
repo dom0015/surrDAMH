@@ -372,6 +372,10 @@ class GaussRandomWalk_adaptive(GaussRandomWalk):  # initiated by SAMPLERs
         C            = (1 - delta) * C + delta * (tr C / d) * I    [Ledoit-Wolf-style shrinkage]
         base_cov     = (2.38**2/d) * (C + 1e-6 * (tr C / d) * I)   [relative ridge]
 
+    (2026-11-19) started with a non-isotropic ``sd_or_cov`` ``C0``, the shrinkage and the ridge use
+    ``s * C0``, ``s = tr(C0^-1 C) / d``, in place of ``(tr C / d) * I`` (``shrinkage_target``);
+    ``adapt_shape=False`` installs nothing: only the scale adapts.
+
     The proposal is ``x' = x + exp(log_sigma) * L z``, ``L L^T = base_cov``, ``z ~ N(0, I)``;
     ``self.sd_or_cov`` is kept equal to ``exp(2*log_sigma) * base_cov`` (always 2-D) so that every
     existing reader of it -- the stage hand-over, ``as_covariance_matrix``, the start-up prints --
@@ -446,12 +450,19 @@ class GaussRandomWalk_adaptive(GaussRandomWalk):  # initiated by SAMPLERs
 
     def __init__(self, no_parameters: int, sd_or_cov: npt.ArrayLike = 1.0, seed: int = 0,
                  target_rate: float = 0.234, period: int = 10, warmup: int = 100,
-                 statistics: PosteriorStatistics | None = None) -> None:
+                 statistics: PosteriorStatistics | None = None, adapt_shape: bool = True) -> None:
         """
         Args:
             no_parameters: dimension of the parameter space.
             sd_or_cov: initial proposal scale (scalar sd, vector of sds, or covariance matrix).
                 Only the starting point of the recursion -- both scale and shape are learned.
+                2026-11-19: if it is NOT a multiple of the identity (a vector of unequal sds, a
+                non-isotropic matrix), it is also the shrinkage target of every shape install
+                (``shrinkage_target``, see :meth:`_install_covariance_from_statistics`); a scalar,
+                equal sds or ``c * I`` give ``shrinkage_target = None`` (shrinkage towards the
+                identity, as before). Only the value given HERE counts, not a later
+                :meth:`set_covariance` (``build_proposal`` passes the stage spec's ``scale``
+                here and a carried-over covariance only through ``set_covariance``).
             seed: seed of this proposal's random generator.
             target_rate: target acceptance rate of the Robbins-Monro scale recursion
                 (``RandomWalk.target_rate``; 0.234 is the high-dimensional RWM optimum).
@@ -460,6 +471,10 @@ class GaussRandomWalk_adaptive(GaussRandomWalk):  # initiated by SAMPLERs
                 recursion runs from the first call).
             statistics: the chain's shared ``PosteriorStatistics`` (updated by the algorithm,
                 only read here); ``None`` = a private object updated by ``adapt()`` itself (C1).
+            adapt_shape: ``False`` (2026-11-19, ``RandomWalk.adapt_shape``): only the scale
+                adapts; ``base_cov`` keeps the starting covariance's shape for good (no install
+                in ``adapt()``, ``set_pooled_state`` or ``build_exact_step_proposal``), and the
+                ``adaptation_stats`` columns ``trace_C_over_d`` / ``shrinkage_delta`` stay NaN.
         """
         Proposal.__init__(self)  # not GaussRandomWalk.__init__: the covariance is set below
         self.no_parameters = int(no_parameters)
@@ -481,8 +496,30 @@ class GaussRandomWalk_adaptive(GaussRandomWalk):  # initiated by SAMPLERs
         self._period_alpha_sum = 0.0
         self._period_alpha_count = 0
         self.adaptation_stats_rows: list[tuple] = []
+        self.adapt_shape = bool(adapt_shape)
 
         self.set_covariance(sd_or_cov=sd_or_cov)
+        self._set_shrinkage_target()
+
+    def _set_shrinkage_target(self) -> None:
+        """``shrinkage_target`` = the starting ``base_cov`` unless it is a multiple of the identity
+        (then ``None``: the shrinkage towards ``(tr C / d) I`` of before, bit for bit), with its
+        Cholesky factor (2026-11-19). A starting matrix that is not positive definite cannot be a
+        target: ``None`` with a warning."""
+        start = self.base_cov
+        self.shrinkage_target = None
+        self._shrinkage_target_cholesky = None
+        if np.array_equal(start, start[0, 0] * np.eye(self.no_parameters)):
+            return
+        symmetric = 0.5 * (start + start.T)
+        try:
+            cholesky = np.linalg.cholesky(symmetric)
+        except np.linalg.LinAlgError:
+            warnings.warn("GaussRandomWalk_adaptive: the starting covariance is not positive definite; the shape "
+                          "estimate shrinks towards the identity instead of it", RuntimeWarning, stacklevel=3)
+            return
+        self.shrinkage_target = symmetric
+        self._shrinkage_target_cholesky = cholesky
 
     # the statistics' mean / scatter, under the names the proposal used before C1
     @property
@@ -642,13 +679,26 @@ class GaussRandomWalk_adaptive(GaussRandomWalk):  # initiated by SAMPLERs
         the scale stays with the Robbins-Monro recursion. The starting ``sd_or_cov`` then matters
         only during the warm-up.
 
+        Shrinkage target (2026-11-19): with a non-isotropic starting covariance
+        (``shrinkage_target`` set in ``__init__``) the estimate shrinks towards it,
+        ``(1 - delta) C + delta s C0`` with ``s = tr(C0^-1 C) / d``, instead of towards
+        ``(tr C / d) I``, so an informative start (e.g. a Laplace approximation) is not replaced by
+        a multiple of the identity while ``delta`` is large. ``adapt_shape=False``: nothing is ever
+        installed (returns ``False``).
+
         Returns ``True`` iff a new ``base_cov`` was installed (so the caller knows whether the
         Cholesky factor has to be recomputed)."""
+        if not self.adapt_shape:
+            return False
         statistics = self.statistics
         if n is not None:
             statistics = PosteriorStatistics(self.no_parameters)
             statistics.n, statistics.M2 = int(n), np.asarray(scatter, dtype=float)
-        estimate = statistics.shrunk_covariance()
+        if self.shrinkage_target is None:
+            estimate = statistics.shrunk_covariance()
+        else:
+            estimate = statistics.shrunk_covariance(target=self.shrinkage_target,
+                                                    target_cholesky=self._shrinkage_target_cholesky)
         if estimate is None:
             # n < 2, a chain that never moved, or a non-finite statistic: keep the previous
             # covariance instead of installing a singular one the proposal could never leave

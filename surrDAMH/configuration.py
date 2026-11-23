@@ -258,7 +258,22 @@ class Configuration:
             send snapshots from samplers to the collector (performance/buffering only). Default: ``100``.
         max_buffer_size: Size in bytes of the buffer pre-allocated to receive a pickled
             surrogate evaluator from the collector; raise it for a large surrogate
-            (performance/buffering only). Default: ``1 << 30`` (1 GiB).
+            (performance/buffering only). Only used with ``evaluator_transfer="mpi"``.
+            Default: ``1 << 30`` (1 GiB).
+        evaluator_transfer: How the collector hands a retrained surrogate evaluator to the
+            chains (timing only; the chains receive the same object either way). ``"mpi"``: the
+            pickled evaluator is the MPI message itself. ``"file"``: the collector writes each
+            version once to a file in ``evaluator_transfer_dir`` and the MPI message carries only
+            its path, so a large evaluator reaches a chain at its next poll instead of over many
+            polls; every rank must see that directory under the same path (see
+            ``docs/running.md``); this mode also keeps the newest evaluator in
+            ``<output_dir>/sampling_output/surrogate_evaluator.pkl``. ``"mpi_pull"``: reserved, not implemented yet. Default:
+            ``"mpi"``.
+        evaluator_transfer_dir: Base directory for the version files of
+            ``evaluator_transfer="file"``; each run creates its own sub-directory there (mode
+            0700) and removes it at the end. ``None``: ``<output_dir>/sampling_output/surrogate_versions``.
+            On one node ``/dev/shm/<dir>`` keeps the files in memory. Ignored with
+            ``evaluator_transfer="mpi"`` and ``use_collector=False``. Default: ``None``.
         torch_threads: Torch CPU threads per rank; only matters with ``NeuralNetworkUpdater``
             (the collector trains it, the samplers evaluate it). ``None`` leaves torch's own
             default (all cores per process), which oversubscribes the node once several ranks
@@ -316,6 +331,8 @@ class Configuration:
     max_collected_snapshots_per_loop: int = 1000
     max_sampler_isend_requests: int = 100
     max_buffer_size: int = 1 << 30
+    evaluator_transfer: Literal["mpi", "file", "mpi_pull"] = "mpi"
+    evaluator_transfer_dir: str | None = None
     torch_threads: int | None = 1
     debug: bool = False
 
@@ -336,6 +353,12 @@ class Configuration:
                 not isinstance(self.torch_threads, int) or isinstance(self.torch_threads, bool)
                 or self.torch_threads <= 0):
             raise ValueError(f"torch_threads must be None or a positive int, got {self.torch_threads!r}")
+        # 2026-11-18 (note 42 B2): hand-over of the evaluator; timing only, so not posterior-affecting
+        if self.evaluator_transfer == "mpi_pull":
+            raise NotImplementedError('evaluator_transfer="mpi_pull" is reserved and not implemented yet; '
+                                      'use "mpi" or "file"')
+        if self.evaluator_transfer not in ("mpi", "file"):
+            raise ValueError(f'evaluator_transfer must be "mpi" or "file", got {self.evaluator_transfer!r}')
         if isinstance(self.seed_offset, bool) or not isinstance(self.seed_offset, (int, np.integer)) \
                 or int(self.seed_offset) < 0:
             raise ValueError(f"seed_offset must be a non-negative int, got {self.seed_offset!r}")

@@ -273,7 +273,7 @@ def test_describe_and_manifest_entry(tmp_path):
     assert entry["per_chain_budget"] == (8_000 - 160) // 2 == 3_920
     assert entry["warm_up"] == {"evaluations": 196} and entry["chunks"] == 4
     assert entry["stage_names"] == plan.stage_names()
-    assert entry["proposal"] == "RandomWalk(scale=None, adaptive=True, target_rate=None)"
+    assert entry["proposal"] == "RandomWalk(scale=None, adaptive=True, target_rate=None, adapt_shape=True)"
     assert entry["conf_settings"] == {"initial_sample_type": "lhs", "use_surrogate_gradients": False,
                                       "min_snapshots_initial": 20, "min_snapshots_to_update": 20}
     json.dumps(entry)  # JSON-safe

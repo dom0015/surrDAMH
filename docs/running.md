@@ -420,6 +420,36 @@ not affect the posterior, acceptance rate or surrogate accuracy. See
 since `import surrDAMH` itself imports torch — vs. `OMP_NUM_THREADS`/`MKL_NUM_THREADS`
 env vars as a fallback for a torch import that has not happened yet).
 
+## Evaluator hand-over through a file
+
+By default (`Configuration.evaluator_transfer="mpi"`) the collector sends every new surrogate
+evaluator to a chain as one pickled MPI message. MPICH moves a large message between processes
+in small pieces, about one per MPI call of the receiving chain, and a chain whose solver runs
+in-process (`use_solvers_pool=False`) makes about one such call per outer iteration, so a large
+network can arrive only after many iterations (library_notes/41, 42). With
+`evaluator_transfer="file"` (2026-11-18) the collector writes each version once to a file and
+the same MPI message carries only a small token naming it; the chain reads the file at its next
+poll. The chains receive the same object in both modes, so the chain's law does not change,
+only the iteration at which a version arrives.
+
+Requirements and limits of the file mode:
+
+- Every rank must see the directory (`Configuration.evaluator_transfer_dir`, default
+  `<output_dir>/sampling_output/surrogate_versions`) under the same path. On one node this always
+  holds; `evaluator_transfer_dir="/dev/shm/<dir>"` keeps the files in memory there (`/dev/shm` is
+  often small in a container; at most one version file per chain exists at a time). On a cluster it needs
+  a shared file system, and `/dev/shm` does not work across nodes. **Not tested on a cluster, on a
+  network file system or with OpenMPI**: there, stay with `"mpi"` unless you have checked it. A
+  chain waits up to 60 s for a file that is not visible yet and then raises `RuntimeError`.
+- The collector creates a per-run sub-directory with mode 0700 and removes it after the run (a
+  run killed from outside can leave its `run_*` sub-directory behind; it is safe to delete); the
+  chains unpickle what they find there, so do not point `evaluator_transfer_dir` at a directory
+  other users can write to.
+- The collector also keeps the newest evaluator at `<output_dir>/sampling_output/surrogate_evaluator.pkl`
+  (written with every new version and at the end of the run, kept after it, also with
+  `evaluator_transfer_dir` elsewhere; `surrDAMH.modules.evaluator_transfer.load_evaluator_backup`;
+  [`outputs.md`](outputs.md)).
+
 ## Start-up log
 
 `Problem.run_sampling()` and `run_sampling_local()` print `Configuration.describe()` and one

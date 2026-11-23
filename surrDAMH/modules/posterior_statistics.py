@@ -245,7 +245,8 @@ class PosteriorStatistics:
         """``n >= warmup``."""
         return self.n >= int(warmup)
 
-    def shrunk_covariance(self) -> tuple[npt.NDArray, float, float] | None:
+    def shrunk_covariance(self, target: npt.NDArray | None = None,
+                          target_cholesky: npt.NDArray | None = None) -> tuple[npt.NDArray, float, float] | None:
         """
         ``(C_reg, tr C / d, delta)`` or ``None`` when no covariance can be formed (``n < 2``, a
         non-finite statistic, or a chain that never moved: ``tr C <= 0``). With
@@ -258,6 +259,21 @@ class PosteriorStatistics:
 
         This is the estimator ``GaussRandomWalk_adaptive`` installs as its shape (times
         ``2.38^2/d``), computed with the same floating-point operations.
+
+        ``target`` (2026-11-19): a symmetric positive definite ``(d, d)`` matrix ``C0`` to shrink
+        towards instead of the identity (the adaptive random walk passes the non-isotropic
+        covariance the user started it with)::
+
+            s     = tr(C0^-1 C) / d                          [C's scale in C0's coordinates]
+            C     = (1 - delta) C + delta s C0
+            C_reg = C + 1e-6 s C0
+
+        i.e. the shrinkage above in the coordinates where ``C0`` is the identity; with
+        ``C0 = c I`` it equals the target-free result up to rounding. ``target_cholesky``: the
+        lower Cholesky factor of ``C0`` if the caller has it (else computed here). The second
+        entry stays ``tr C / d`` of the raw estimate; ``None`` also when ``s`` is not finite or
+        not positive. ``target=None`` (default): the code path above, unchanged (the Hamiltonian
+        mass and the exact step's fixed scale read it so).
         """
         d, n = self.d, self.n
         if n < 2:
@@ -267,6 +283,14 @@ class PosteriorStatistics:
         if not np.all(np.isfinite(C)) or not np.isfinite(trace_over_d) or trace_over_d <= 0.0:
             return None
         delta = min(1.0, 2.0 * d / max(n, self.n_seen))
+        if target is not None:
+            C0 = np.asarray(target, dtype=float)
+            L0 = np.linalg.cholesky(C0) if target_cholesky is None else np.asarray(target_cholesky, dtype=float)
+            s = float(np.trace(np.linalg.solve(L0.T, np.linalg.solve(L0, C)))) / d
+            if not np.isfinite(s) or s <= 0.0:
+                return None
+            C = (1.0 - delta) * C + delta * s * C0
+            return C + 1e-6 * s * C0, trace_over_d, delta
         C = (1.0 - delta) * C + delta * trace_over_d * np.eye(d)
         return C + 1e-6 * trace_over_d * np.eye(d), trace_over_d, delta
 

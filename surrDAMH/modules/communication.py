@@ -12,6 +12,7 @@ import numpy.typing as npt
 from mpi4py import MPI
 
 from surrDAMH.configuration import Configuration
+from surrDAMH.modules.evaluator_transfer import resolve_received_evaluator
 from surrDAMH.surrogates.parent import Evaluator
 
 TAG_TERMINATE = 0
@@ -328,7 +329,9 @@ class CommEvaluator_sampler:
         """
         Waits for current evaluator.
         """
-        evaluator = self.request_irecv.wait()
+        # 2026-11-18: with Configuration.evaluator_transfer="file" the message is a token naming
+        # the file that holds the evaluator; an Evaluator (or None) passes through unchanged
+        evaluator = resolve_received_evaluator(self.request_irecv.wait())
         self.evaluator = evaluator
         return evaluator
 
@@ -339,7 +342,7 @@ class CommEvaluator_sampler:
         """
         buf = np.array([self.idx], dtype=int)
         self.comm_world.Send(buf=buf, dest=self.rank_collector, tag=TAG_STOP_UPDATING)
-        evaluator = self.request_irecv.wait()
+        evaluator = resolve_received_evaluator(self.request_irecv.wait())  # token -> evaluator (2026-11-18)
         self.request_irecv = None
         # Complete the last TAG_UPDATE Isend posted by request_evaluator() before dropping the
         # reference (finding 2.10): abandoning a pending non-blocking send is undefined by the MPI
@@ -460,6 +463,14 @@ class CommEvaluator_collector():
         if evaluator is not None:
             self.blocked_waiting_for_first_evaluator = False
 
+    def final_message_owed(self) -> bool:
+        """
+        After ``sampler_stops()``: True when ``terminate()`` will send a last ``TAG_EVALUATOR_OBJECT``
+        message, i.e. the sampler's last request is unanswered (2026-11-18: the collector makes a
+        file-mode token only for a message that is really sent).
+        """
+        return self.current_idx != self.max_idx
+
     def terminate(self, last_evaluator: Evaluator | None) -> None:
         """
         If all update signals have been received,
@@ -473,7 +484,7 @@ class CommEvaluator_collector():
         # exiting, to avoid abandoning the MPI request during finalization.
         if self.isend_request is not None:
             self.isend_request.wait()
-        if self.current_idx == self.max_idx:
+        if not self.final_message_owed():
             self.request_update_signal.Cancel()
             self.request_update_signal.Wait()
         else:
