@@ -1885,3 +1885,78 @@ complete; robust pre-rejects ~70 %, fast ~20 %; posterior means differ at the Mo
     Laplace-whitened coordinates, per dimension, 1.06e-2 / 0.97e-2 / 0.98e-2 with, 1.01e-2 / 1.04e-2 / 1.03e-2
     without (about 6 % smaller with shape adaptation in the last two thirds); final shrinkage weight δ = 0.066.
     The whitening uses the Gauss–Newton matrix, not the true posterior covariance, which is unknown here.
+
+31. **Generalized pCN `PCN(reference_cov=Sigma)` (2026-11-24, Rudolf & Sprungk 2018; approved design, implemented by a
+    delegated agent, uncommitted; CHANGELOG "Additions" 2026-11-24).** `x' = m + A (x − m) + B ξ`,
+    `A = (I − β² Σ)^(1/2)`, `B = β Σ^(1/2)` (symmetric roots via `eigh`), acceptance unchanged. Code:
+    `surrDAMH/proposals.py` (spec field, validation, repr, `Block` refusal), `surrDAMH/modules/proposals.py`
+    (`generalized_pcn_reference`, `reference_cov_fingerprint`, `is_unit_covariance`, `PCN`/`PCN_adaptive`),
+    `surrDAMH/modules/proposal_builder.py` (unit-covariance check, carry-over rule, `Block` refusal),
+    `surrDAMH/stages.py` (describe notes). Tests: `tests/unit/test_generalized_pcn.py`, MPI B14.
+    **[decide]** (a) The adaptive target 0.234 was measured for PLAIN pCN (`16` §5 item 6, prototype P6); it is
+    unverified for the generalized variant. With a good Σ and few reduced directions the target is not attainable at
+    all: on the 2-D test problems (approximate Laplace Σ) β ran to 0.9997–1.0000 and the acceptance stayed at
+    ~0.5; only on the d = 30 problem built for it (all 30 directions reduced, posterior mean shifted) did β settle
+    (0.430, frozen-stage acceptance 0.223). An adaptive generalized pCN may thus routinely end at β ≈ 1 (a
+    "Σ-preconditioned" kernel close to `x' = m + (I − Σ)^(1/2) s + Σ^(1/2) ξ`), which is valid but whose efficiency
+    was not studied. (b) The proposal is centred at the prior mean, not at the MAP (Rudolf & Sprungk's form); a
+    MAP-centred variant would need a different acceptance ratio. (c) Placeholders: eigenvalue clipping tolerance
+    1e-8 (`GENERALIZED_PCN_EIGENVALUE_CLIP`), the `c_i < 1` tolerance 1e-12 (`GENERALIZED_PCN_UNIT_TOLERANCE`) and
+    the relative symmetry tolerance 1e-8 (`GENERALIZED_PCN_SYMMETRY_RTOL`, chosen so that a Laplace covariance from
+    `inv(H)` with condition number up to ~1e8 passes). (d) Agent decisions: carry-over under `"beta_generalized"` +
+    `"beta_generalized_reference"` = first 52 bits of SHA-256 over shape + float64 bytes of the spec's Σ, stored as a
+    float (the carry-over printers call `np.asarray(value, dtype=float)`, so a string would crash them); "same Σ"
+    means bit-identical input arrays — a Laplace matrix recomputed with rounding differences does not carry.
+    A mismatch prints a note and starts from 0.5. The `Mixture` V1 rule counts adaptive components by spec type, so
+    an adaptive plain pCN next to an adaptive generalized pCN is still refused although their keys no longer
+    collide (left as is). The spec stores a float64 copy of `reference_cov`; its repr shows only the shape and is
+    unchanged for `reference_cov=None`; no custom `__eq__` (no spec comparison exists; `RandomWalk.scale` has the
+    same limitation). The HTML report shows the new keys through its generic scalar branch (not specially
+    formatted; the fingerprint appears as a large float). A non-zero INTERNAL prior mean is reachable only with an
+    unstandardized `Normal` prior passed to `build_proposal` directly (every `Problem` prior is N(0, I) inside); it
+    is tested with a hand-written MH loop only.
+    *Evidence (agent, one seed each, printed by `pytest -s`):* `Σ = I` bit-identical to plain pCN (runtime classes
+    and a whole adaptive MH stage's sample file); algebra `A Aᵀ + B Bᵀ = I`, `A² = I − β²Σ`, `B² = β²Σ` to 1e-13
+    for β ∈ {0.05, 0.3, 0.7, 0.99, 1}. Posterior, max |dev|/SE (tolerance 4): MH 2-D (approximate Σ) mean 0.18,
+    cov 0.56; DAMH K = 5 with a 15 %-wrong surrogate mean 1.45, cov 2.66; hand-written MH with internal prior mean
+    `m ≠ 0` mean 0.68, cov 1.80; MPI B14 (2 chains) mean 1.61, cov 1.16. Adaptive d = 30: final β 0.430, frozen
+    acceptance 0.223 (asserted |acc − 0.234| < 0.04). *Not tested:* efficiency against plain pCN or an adaptive
+    random walk, more than one seed, a real Laplace covariance, continuation runs (only the `.npz` round trip of
+    the fingerprint and the merged dict are tested).
+
+    *Addendum (2026-11-24, output).* (a) `Sigma` is now kept with the run: `sampling_output/reference_cov_<13 hex>.npy`
+    (float64, hex = the fingerprint; equal matrices of several stages share one file), written once by the process
+    that writes the manifest (`Problem.run_sampling` on rank 0, or `run_local`) via
+    `manifest.write_reference_covs`; the stage's `reference_cov` manifest entry gains `"file"` and `"fingerprint"`.
+    Additive output-format change; runs without `reference_cov` are unchanged. A continued run has its own output
+    directory and so writes its own copy. (b) The HTML report showed the two carry-over keys as bare numbers
+    (`beta_generalized_reference = 1.92589e+15`); it now shows "beta (generalized pCN)" and "reference_cov
+    fingerprint" with the hex string. Stored `.npz` keys/values untouched. Not changed: console prints of the
+    carry-over still show the raw float. Open: the manifest-derived stage table of the report prints the
+    `reference_cov` matrix as a numpy string (pre-existing); a `Mixture` of an adaptive random walk and a generalized pCN would show (unchecked)
+    only the random-walk part in the report's carry-over block (the `"scale"` branch comes first).
+
+    *Addendum (2026-11-24, efficiency study, note 45 `45_generalized_pcn_efficiency_2026-11-24.md`).* 757 MH runs
+    from an exported library copy (no code change; raw in `out_gpcn_efficiency_2026-11-24/`, scripts and figures in
+    `tmp_gpcn_efficiency_2026-11-24/`). (a) **Target rate:** keep 0.234. Across 10 cases it reached 1.04 (median) of
+    the best fixed-β ESS (worst 0.84); 0.15 was equivalent (0.99, worst 0.90); 0.35 gave 0.94 (worst 0.42), 0.5 gave
+    0.69, and 0.10 gave 0.92 (worst 0.76). The ESS-optimal acceptance of the fixed-β grids was 0.18–0.36. When β runs
+    to 1 (r ≤ 5 informed directions, target unreachable), β = 1 was also the best fixed β, and a reference covariance
+    scaled up × 2 / × 4 to allow a larger effective step gained nothing (extension E1). (b) **Centring at the prior
+    mean:** with posterior means 6–8 (up to 169) posterior sds from the prior mean, gpCN was unbiased (rms z of means
+    and variances ≈ 1.0 over 449 runs) and gained about d / r over `RandomWalk(scale=Σ, adapt_shape=False)` (42×,
+    11×, 2.9× and 1.1× for r = 5, 20, 60, 137 of d = 137; 6.3× on a tanh map with a Laplace Σ). A MAP-centred
+    variant was not tested; it could only help for r ≈ d (note 45 §7). (c) With a wrong Σ, a too-narrow error is
+    harmless for gpCN; too wide, rotated or truncated Σ hurt both proposals; gpCN was never measurably worse than the
+    Laplace random walk with the same Σ. (d) Found on the way (performance, not fixed): a frozen `RandomWalk` with a
+    covariance matrix draws through `RandomState.multivariate_normal`, an SVD per proposal (707 µs at d = 137 against
+    4.4 µs for the adaptive class; `tmp_gpcn_efficiency_2026-11-24/perf_frozen_rw.py`). Not verified: short
+    production warm-ups, DAMH sub-chains.
+
+    *Addendum (2026-11-24, point (d) fixed).* The per-proposal SVD is gone: the frozen `GaussRandomWalk` with a
+    matrix, `PCN` with a matrix prior covariance and the `Hamiltonian` momentum draw with a full mass now use
+    `_MultivariateNormalDraw` (`modules/proposals.py`), which caches numpy's SVD factor and repeats numpy's
+    arithmetic, so the random stream is bit for bit unchanged (unit test at d = 2, 7, 137; 1870 µs → 9 µs per
+    proposal at d = 137). To review: the bit identity relies on numpy's legacy `RandomState.multivariate_normal`
+    algorithm (frozen by numpy's compatibility policy; checked with numpy 2.2.6); the non-PSD warning now appears
+    once per matrix instead of at every draw.

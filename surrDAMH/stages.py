@@ -402,8 +402,14 @@ class Stage:
         step_field = _proposals.STEP_FIELD.get(type(spec))
         if step_field is not None and getattr(spec, step_field) is None:
             default = {"scale": "prior covariance * 2.38^2/d", "beta": "0.5", "step_size": "0.1"}[step_field]
-            notes.append(f"{step_field}=None = carried from the last adaptive {type(spec).__name__} stage, else {default}"
+            source = type(spec).__name__
+            if isinstance(spec, _proposals.PCN) and spec.reference_cov is not None:  # 2026-11-24
+                source = "generalized PCN with the same reference_cov"
+            notes.append(f"{step_field}=None = carried from the last adaptive {source} stage, else {default}"
                          + ("" if self.adaptive else " (fixed for the whole stage, with a warning)"))
+        if isinstance(spec, _proposals.PCN) and spec.reference_cov is not None:  # 2026-11-24
+            notes.append("reference_cov given: generalized pCN x' = m + (I - beta^2 Sigma)^(1/2) (x - m) + "
+                         "beta Sigma^(1/2) xi (Rudolf & Sprungk 2018), Sigma in internal coordinates")
         if step_field is not None and not self.adaptive:
             notes.append("proposal not adaptive: target_rate is not used"
                          + (" (nor adapt_shape)" if isinstance(spec, _proposals.RandomWalk) and not spec.adapt_shape

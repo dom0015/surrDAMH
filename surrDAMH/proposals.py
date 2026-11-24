@@ -87,17 +87,42 @@ class PCN:
             ``(0, 1)``.
         adaptive: tune ``beta`` online; ``None`` (default) = ``True`` iff ``beta`` is ``None``.
         target_rate: acceptance rate the tuning aims at; ``None`` = 0.234.
+        reference_cov: ``None`` (default) = plain pCN. A matrix ``Sigma`` = generalized pCN
+            (Rudolf & Sprungk 2018; 2026-11-24): ``x' = m + A (x - m) + B xi`` with the symmetric
+            square roots ``A = (I - beta^2 Sigma)^(1/2)``, ``B = beta Sigma^(1/2)``, so the moves
+            follow ``Sigma`` (e.g. a Laplace approximation of the posterior covariance) while the
+            acceptance stays the likelihood ratio. ``Sigma`` must be given in the prior's INTERNAL
+            coordinates, be symmetric ``(d, d)`` with eigenvalues in ``(0, 1]`` (``ValueError``
+            otherwise; an excess of at most 1e-8 is clipped to 1), and needs a prior with identity
+            internal covariance (any mean; every ``Problem`` prior qualifies). Not allowed inside a
+            ``Block``. The tuned ``beta`` is carried under its own key: a generalized stage never
+            takes the ``beta`` of a plain pCN stage or vice versa, and takes a generalized one's
+            only when the matrices are identical.
     """
     beta: float | None = None
     adaptive: bool | None = None
     target_rate: float | None = None
+    reference_cov: npt.ArrayLike | None = None
 
     needs_gradients = False
 
     def __post_init__(self) -> None:
         if self.adaptive is None:
             self.adaptive = self.beta is None
+        if self.reference_cov is not None:
+            # 2026-11-24: validate now, where the user still sees the line; the dimension is checked at build time
+            from surrDAMH.modules.proposals import generalized_pcn_reference
+            self.reference_cov = np.array(self.reference_cov, dtype=float)
+            generalized_pcn_reference(self.reference_cov)
         _warn_unused_target_rate(self)
+
+    def __repr__(self) -> str:
+        # the dataclass repr, with reference_cov as a shape summary and left out when None (2026-11-24),
+        # so the repr of a plain pCN is unchanged
+        text = f"PCN(beta={self.beta!r}, adaptive={self.adaptive!r}, target_rate={self.target_rate!r}"
+        if self.reference_cov is not None:
+            text += f", reference_cov=ndarray(shape={tuple(np.shape(self.reference_cov))})"
+        return text + ")"
 
 
 @dataclass
@@ -247,8 +272,8 @@ class Block:
         groups: parameter indices of each group, e.g. ``[[0, 1], [2, 3, 4]]``; the groups
             must cover all parameters without overlap.
         proposals: one ``RandomWalk``/``PCN``/``Hamiltonian`` per group (no ``Block`` or
-            ``Mixture``). Each is built in its group's dimension and drawn with its own
-            per-chain stream.
+            ``Mixture``, no ``PCN`` with ``reference_cov``). Each is built in its group's dimension
+            and drawn with its own per-chain stream.
         probabilities: probability of drawing each group per (outer) iteration; ``None``
             (default) = uniform. Positive numbers, normalised when the proposal is built.
 
@@ -271,6 +296,9 @@ class Block:
             raise ValueError("Block needs at least one group")
         if any(isinstance(p, (Block, Mixture)) for p in self.proposals):
             raise ValueError("Block proposals cannot be nested (no Block or Mixture inside a Block)")
+        if any(isinstance(p, PCN) and p.reference_cov is not None for p in self.proposals):
+            raise ValueError("Block: a generalized pCN (PCN with reference_cov) is not allowed inside a Block; "
+                             "use it as the stage's proposal or as a Mixture component")
         _check_probabilities("Block", self.probabilities, len(self.proposals))
 
     @property
@@ -306,8 +334,10 @@ class Mixture:
     the chains and HAND OVER their tuned values exactly like bare proposals of their type (a
     following ``RandomWalk()`` stage starts from the mixture's adaptive random walk's scale).
 
-    V1 restriction: at most one ADAPTIVE component per type (e.g. not two ``RandomWalk()``);
-    their carry-over keys would collide, so building such a mixture raises ``ValueError``. Pin
+    A generalized pCN (``PCN(reference_cov=...)``) component hands over under its own key
+    (2026-11-24, see ``PCN``). V1 restriction: at most one ADAPTIVE component per type (e.g. not two
+    ``RandomWalk()``; counted by spec type, so not an adaptive plain next to an adaptive generalized
+    ``PCN`` either); their carry-over keys would collide, so building such a mixture raises ``ValueError``. Pin
     the step of one of them (it is then fixed) or use different types. A typical use is a fixed
     safety kernel next to an adaptive one::
 

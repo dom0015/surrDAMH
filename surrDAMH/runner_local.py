@@ -48,7 +48,7 @@ from surrDAMH.modules.continuation import (describe_initial_sample_type, initial
                                            record_posterior_statistics, save_carry_over, save_last_sample,
                                            discount_burn_in_statistics)
 from surrDAMH.modules.manifest import (build_run_manifest, finalize_run_manifest,
-                                       write_run_manifest)
+                                       write_reference_covs, write_run_manifest)
 from surrDAMH.modules.proposal_builder import build_exact_step_proposal, build_proposal
 from surrDAMH.modules.seeds import (EXACT_PROPOSAL_SEED_OFFSET, EXACT_STEP_SEED_OFFSET,
                                     INSTALLATION_SEED_OFFSET, conf_seed_offset, initial_sample_seed, seed_no_stages,
@@ -391,6 +391,7 @@ def run_local(conf: Configuration, prior: Distribution, likelihood: Distribution
             manifest["lineage"] = lineage
         if auto is not None:  # automatic runs only
             manifest["auto"] = auto
+        write_reference_covs(conf.output_dir, stages, manifest)  # generalized pCN matrices (2026-11-24)
         write_run_manifest(conf.output_dir, manifest)
         stage_counters = [{"name": r.name, "counter_accepted": r.counter_accepted,
                            "counter_rejected": r.counter_rejected,

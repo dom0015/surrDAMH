@@ -904,6 +904,18 @@ earlier per-workstream layout; no entry's substance changed, only its grouping.
 
 ### Bug fixes
 
+- **A matrix-covariance Gaussian draw ran an SVD at every proposal (2026-11-24; found by the study of
+  `library_notes/45_generalized_pcn_efficiency_2026-11-24.md`).** The frozen `GaussRandomWalk` with a covariance
+  matrix, `PCN` with a matrix prior covariance and the momentum draw of `Hamiltonian` with a full mass matrix called
+  `RandomState.multivariate_normal`, which factorises the matrix on every call. They now draw through
+  `modules/proposals.py::_MultivariateNormalDraw`, which caches numpy's own factor and repeats numpy's arithmetic:
+  the draws and the random stream are **bit for bit unchanged** (measured at d = 137: 1870 µs → 9 µs per proposal).
+  One visible difference: numpy's "covariance is not symmetric positive-semidefinite" `RuntimeWarning` is issued once
+  per matrix, not at every draw. Tests:
+  `tests/unit/test_proposals.py::test_cached_multivariate_draw_is_bitwise_multivariate_normal` (d = 2, 7, 137, incl.
+  a badly conditioned matrix) and `::test_cached_multivariate_draw_warns_for_a_non_psd_matrix`. (no effect on the
+  samples of any configuration)
+
 - **`SamplingRun.write_report(observations=<number>)` failed for a single observation (2026-10-14).** With
   `no_observations == 1` and the reference observation given as a plain float, the observation histogram indexed it
   (`'float' object is not subscriptable`, `post_processing/plots.py::hist_observations`) whenever raw snapshot data
@@ -1979,6 +1991,33 @@ earlier per-workstream layout; no entry's substance changed, only its grouping.
   (`GaussRandomWalk_adaptive(..., adapt_shape=True)`). `run_manifest.json` lists the new spec field;
   default `True` is byte-identical otherwise. The carry-over format is unchanged (a following stage
   starts from the carried `exp(2 log_sigma) base_cov`). Tests: `tests/unit/test_shrinkage_target.py`.
+
+- **Generalized pCN: `PCN(reference_cov=Sigma)`** (2026-11-24, Rudolf & Sprungk 2018; design approved by
+  the author). `x' = m + A (x - m) + B xi`, `xi ~ N(0, I)`, with the symmetric square roots
+  `A = (I - beta^2 Sigma)^(1/2)`, `B = beta Sigma^(1/2)` from the eigen-decomposition of `Sigma` (computed
+  once; only the `r` directions with `c_i < 1` are stored, the others move as plain pCN; the coefficients
+  follow the current `beta`, so `PCN_adaptive` works unchanged). Acceptance unchanged (likelihood ratio).
+  `Sigma` must be given in the prior's internal coordinates, symmetric `(d, d)` (relative asymmetry up to
+  1e-8 is symmetrised) with eigenvalues in `(0, 1]` (an excess up to 1e-8 is clipped to 1); otherwise
+  `ValueError` at spec construction (dimension: at build time). Needs an identity internal prior
+  covariance, any mean (every `Problem` prior qualifies); refused inside a `Block`; allowed as a `Mixture`
+  component. **Carry-over:** an adaptive generalized pCN hands on `"beta_generalized"` plus
+  `"beta_generalized_reference"` (a 52-bit SHA-256 fingerprint of `Sigma`, stored as a float) instead of
+  `"beta"`; a generalized stage with `beta=None` takes it only when the fingerprint equals its own
+  `Sigma`'s (else 0.5, with a printed note), and never takes a plain pCN's `"beta"` (nor the reverse).
+  `reference_cov=None` (default) is bit-for-bit the previous pCN (repr unchanged; `run_manifest.json`
+  gains the spec key `reference_cov`, `null`); `Sigma = I` proposes bit-for-bit what plain pCN proposes
+  (only the carry-over key differs). The spec's repr shows `reference_cov=ndarray(shape=(d, d))`.
+  Tests: `tests/unit/test_generalized_pcn.py`, MPI `tests/mpi/test_mpi_posterior.py::test_b14_...`.
+  **Output (additive format change, 2026-11-24):** a run with a stage whose proposal is a `PCN` with
+  `reference_cov` (bare or as a `Mixture` component) now also writes `sampling_output/reference_cov_<13 hex digits>.npy`
+  (the matrix, float64; the hex digits are the fingerprint, so equal matrices of several stages share one file),
+  once, by the process that writes the manifest (rank 0 / the local runner); that proposal's `reference_cov` entry in
+  `run_manifest.json` gains `"file"` (relative to `sampling_output/`) and `"fingerprint"` (hex) next to shape/dtype.
+  Runs without `reference_cov` write no such file and an unchanged manifest. The HTML report shows the carried
+  `"beta_generalized"` as "beta (generalized pCN)" and `"beta_generalized_reference"` as "reference_cov fingerprint"
+  (hex); the stored `.npz` keys/values are unchanged.
+  Review items: `library_notes/10_manual_review_notes.md` item 31.
 
 ### Removed
 

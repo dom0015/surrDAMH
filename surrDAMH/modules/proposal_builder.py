@@ -193,17 +193,42 @@ def _build_simple(spec, no_parameters: int, prior: Distribution, seed: int, carr
                 "PriorIndependentComponents (internal prior is standard normal by design) "
                 "instead; FromScipy and GaussianMixture priors are not accepted for PCN."
             )
+        reference_cov = getattr(spec, "reference_cov", None)
+        prior_sd_or_cov = prior.get_covariance() if prior_sd_or_cov is None else prior_sd_or_cov
         beta = spec.beta
-        if beta is None:
-            beta = carried.get("beta", 0.5)
+        if reference_cov is None:
+            if beta is None:
+                beta = carried.get("beta", 0.5)
+        else:
+            # generalized pCN (2026-11-24): identity prior covariance (any mean); its beta is carried
+            # under "beta_generalized", and only between stages with the same reference_cov (fingerprint)
+            if not proposals.is_unit_covariance(prior_sd_or_cov):
+                raise ValueError(
+                    f"stage {stage_index}: PCN(reference_cov=...) (generalized pCN) needs a prior whose internal "
+                    "covariance is the identity (any mean is fine); got prior of type "
+                    f"'{type(prior).__name__}' with internal sd/covariance of shape "
+                    f"{np.shape(prior_sd_or_cov)} that is not the identity. Priors given to Problem are "
+                    "standardized to N(0, I) internally, and reference_cov must be given in those coordinates")
+            if beta is None:
+                fingerprint = proposals.reference_cov_fingerprint(reference_cov)
+                if "beta_generalized" in carried and carried.get("beta_generalized_reference") == fingerprint:
+                    beta = carried["beta_generalized"]
+                else:
+                    beta = 0.5
+                    if "beta_generalized" in carried:
+                        print(f"Note: stage {stage_index}: the beta tuned by an earlier generalized pCN stage is "
+                              "not used: its reference_cov differs from this stage's; beta starts from 0.5",
+                              flush=True)
         pcn_class = proposals.PCN_adaptive if spec.adaptive else proposals.PCN
+        generalized_kwargs = {} if reference_cov is None else {"reference_cov": reference_cov}
         return pcn_class(
             no_parameters=no_parameters,
             beta=beta,
             prior_mean=prior.mean if prior_mean is None else prior_mean,
-            prior_sd_or_cov=prior.get_covariance() if prior_sd_or_cov is None else prior_sd_or_cov,
+            prior_sd_or_cov=prior_sd_or_cov,
             seed=seed,
             **adaptive_kwargs,
+            **generalized_kwargs,
         )
     if isinstance(spec, Hamiltonian):
         # The carried random-walk covariance is deliberately NOT used as the mass: `16` §5
@@ -356,7 +381,10 @@ def build_proposal(stage: Stage, conf: "Configuration", prior: Distribution, see
             (``Proposal.carry_over()`` keyed by the spec's step field, 2026-09-21: ``"scale"``
             from an adaptive random walk, ``"beta"`` from an adaptive pCN stage (default 0.5),
             ``"step_size"`` from an adaptive Hamiltonian stage (default 0.1)). It supplies the
-            value of every step field left ``None``. A random walk with ``scale=None`` and
+            value of every step field left ``None``; a generalized pCN (``PCN(reference_cov=...)``,
+            2026-11-24) reads ``"beta_generalized"`` instead, and only when the carried
+            ``"beta_generalized_reference"`` fingerprint equals its own ``reference_cov``'s
+            (default 0.5). A random walk with ``scale=None`` and
             nothing to carry over starts from the prior-derived default of
             ``_default_adaptive_random_walk_covariance``; a non-adaptive one additionally prints
             a warning, since that guess is then used for the whole stage.
@@ -380,8 +408,9 @@ def build_proposal(stage: Stage, conf: "Configuration", prior: Distribution, see
 
     Raises:
         ValueError: ``PCN`` (also as a ``Block``/``Mixture`` component) with a non-Gaussian
-            internal prior; a ``Mixture`` with two adaptive components of one type (V1 carry-over
-            rule, C2).
+            internal prior; a ``PCN(reference_cov=...)`` with a non-identity internal prior
+            covariance, of the wrong shape, or inside a ``Block`` (2026-11-24); a ``Mixture`` with
+            two adaptive components of one type (V1 carry-over rule, C2).
         AssertionError: a gradient-needing proposal (incl. a Block/Mixture containing one)
             without ``conf.use_surrogate_gradients`` in effect.
     """
@@ -396,6 +425,9 @@ def build_proposal(stage: Stage, conf: "Configuration", prior: Distribution, see
         # block hands nothing over (BlockProposal.carry_over() is {} for a block).
         for k, (group, sub_spec) in enumerate(zip(spec.groups, spec.proposals)):
             group = [int(i) for i in group]
+            if isinstance(sub_spec, PCN) and getattr(sub_spec, "reference_cov", None) is not None:
+                raise ValueError(f"stage {stage_index}: Block component {k} is a generalized pCN (PCN with "
+                                 "reference_cov), which is not allowed inside a Block")
             mean_g, cov_g = (None, None)
             if isinstance(sub_spec, (PCN, RandomWalk)) and _prior_is_gaussian(prior):
                 mean_g, cov_g = _slice_prior(prior, group)

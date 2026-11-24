@@ -20,6 +20,7 @@ from typing import Any, Iterable, List, Literal
 import matplotlib.pyplot as plt
 import numpy as np
 
+from surrDAMH.modules.proposals import fingerprint_hex
 from surrDAMH.post_processing.plots import SamplesPlots
 from surrDAMH.stages import POSTERIOR_AFFECTING_FIELDS, Stage
 
@@ -322,7 +323,8 @@ class SamplesReports(SamplesPlots):
             parts = ['            <table class="summary-table">',
                      '                <tr><th>quantity</th><th>value</th></tr>']
             for label, value in rows:
-                text = str(value) if isinstance(value, (int, np.integer)) else f"{float(value):.6g}"
+                text = (str(value) if isinstance(value, (int, np.integer, str))
+                        else f"{float(value):.6g}")
                 parts.append(f'                <tr><td>{escape(label)}</td><td>{escape(text)}</td></tr>')
             parts.append('            </table>')
             return parts
@@ -405,6 +407,13 @@ class SamplesReports(SamplesPlots):
                     parts.extend(pair_rows)
             elif "beta" in carried_stage:
                 parts.extend(scalar_table([("beta", carried_stage["beta"])]))
+            elif "beta_generalized" in carried_stage:  # generalized pCN (2026-11-24)
+                rows = [("beta (generalized pCN)", carried_stage["beta_generalized"])]
+                if "beta_generalized_reference" in carried_stage:
+                    # an identifier, not a tuned value: the hex form names sampling_output/reference_cov_<hex>.npy
+                    rows.append(("reference_cov fingerprint",
+                                 fingerprint_hex(float(carried_stage["beta_generalized_reference"]))))
+                parts.extend(scalar_table(rows))
             elif "step_size" in carried_stage:
                 rows = [("step_size", carried_stage["step_size"])]
                 if "dual_averaging" in carried_stage:  # C1: the recursion state a later stage may continue

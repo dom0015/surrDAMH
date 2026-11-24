@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
+import hashlib
 import warnings
 
 import numpy as np
@@ -255,6 +256,38 @@ class Proposal:
         return mean_alpha
 
 
+class _MultivariateNormalDraw:
+    """
+    ``RandomState.multivariate_normal(mean, cov)`` with the factor of ``cov`` cached (2026-11-24).
+
+    numpy's legacy routine runs an SVD of ``cov`` on EVERY call (0.7 ms at d = 137,
+    ``library_notes/45_*``); this keeps its factor ``sqrt(s)[:, None] * v`` and repeats its
+    arithmetic (a ``standard_normal(d)`` row times the factor, plus the mean), so the draws and the
+    random stream are bit for bit those of ``multivariate_normal`` (``tests/unit/test_proposals.py``).
+    The factor is recomputed whenever ``cov`` is a different array object than the cached one;
+    numpy's "not symmetric positive-semidefinite" warning is then issued once per matrix instead of
+    at every draw.
+    """
+
+    def __init__(self) -> None:
+        self._cov: npt.NDArray | None = None
+        self._factor: npt.NDArray | None = None
+
+    def __call__(self, generator: np.random.RandomState, mean: npt.NDArray, cov: npt.NDArray) -> npt.NDArray:
+        if cov is not self._cov:
+            matrix = np.array(cov).astype(np.double)
+            (_, s, v) = np.linalg.svd(matrix)
+            if not np.allclose(np.dot(v.T * s, v), matrix, rtol=1e-8, atol=1e-8):
+                warnings.warn("covariance is not symmetric positive-semidefinite.", RuntimeWarning)
+            self._cov, self._factor = cov, np.sqrt(s)[:, None] * v
+        mean = np.array(mean)
+        x = generator.standard_normal([mean.shape[0]]).reshape(-1, mean.shape[0])
+        x = np.dot(x, self._factor)
+        x += mean
+        x.shape = (mean.shape[0],)
+        return x
+
+
 class GaussRandomWalk(Proposal):  # initiated by SAMPLERs
     """Symmetric Gaussian random-walk proposal (no prior assumption): ``x' = x + N(0, sd_or_cov)``."""
 
@@ -262,6 +295,7 @@ class GaussRandomWalk(Proposal):  # initiated by SAMPLERs
         super().__init__()
         self.no_parameters = no_parameters
         self._generator = np.random.RandomState(seed=seed)
+        self._multivariate_draw = _MultivariateNormalDraw()
         self.set_covariance(sd_or_cov=sd_or_cov)
 
     def set_covariance(self, sd_or_cov: npt.ArrayLike) -> None:
@@ -280,7 +314,7 @@ class GaussRandomWalk(Proposal):  # initiated by SAMPLERs
         return proposed_sample
 
     def _propose_sample_multivariate(self, current_sample: npt.NDArray) -> npt.NDArray:
-        proposed_sample = self._generator.multivariate_normal(current_sample, self.sd_or_cov)
+        proposed_sample = self._multivariate_draw(self._generator, current_sample, self.sd_or_cov)
         return proposed_sample
 
     def get_log_acceptance_probability(self, log_likelihood_proposed, log_likelihood_current,
@@ -289,6 +323,82 @@ class GaussRandomWalk(Proposal):  # initiated by SAMPLERs
         likelihood_part = log_likelihood_proposed - log_likelihood_current
         prior_part = log_prior_proposed - log_prior_current
         return likelihood_part, prior_part
+
+
+#: generalized pCN (2026-11-24, placeholder): relative tolerance of the symmetry check of ``reference_cov``
+#: (``max |S - S^T| <= tol * max(1, max |S|)``); a smaller asymmetry is removed by ``(S + S^T) / 2``
+GENERALIZED_PCN_SYMMETRY_RTOL = 1e-8
+#: generalized pCN (2026-11-24, placeholder): eigenvalues of ``reference_cov`` above 1 by at most this
+#: are clipped to 1; a larger excess raises ``ValueError``
+GENERALIZED_PCN_EIGENVALUE_CLIP = 1e-8
+#: generalized pCN (2026-11-24, placeholder): directions with ``1 - c_i <=`` this are plain pCN directions
+GENERALIZED_PCN_UNIT_TOLERANCE = 1e-12
+
+
+def generalized_pcn_reference(reference_cov: npt.ArrayLike,
+                              no_parameters: int | None = None) -> tuple[npt.NDArray, npt.NDArray]:
+    """
+    Validate the reference covariance ``Sigma`` of a generalized pCN proposal (Rudolf & Sprungk
+    2018; 2026-11-24) and return ``(V_r, c_r)``: the eigenvectors (``d x r``) and eigenvalues of
+    ``Sigma = V diag(c) V^T`` whose ``c_i < 1`` (``1 - c_i > GENERALIZED_PCN_UNIT_TOLERANCE``); the
+    remaining directions move as plain pCN. ``r = 0`` (e.g. ``Sigma = I``) gives empty arrays.
+
+    Raises ``ValueError`` for a matrix that is not square (or not ``(no_parameters, no_parameters)``
+    when given), not finite, not symmetric within ``GENERALIZED_PCN_SYMMETRY_RTOL`` (relative), with an
+    eigenvalue ``<= 0`` or one above ``1 + GENERALIZED_PCN_EIGENVALUE_CLIP``; a smaller excess is
+    clipped to 1, a tiny asymmetry is symmetrised away.
+    """
+    matrix = np.array(reference_cov, dtype=float)
+    if matrix.ndim != 2 or matrix.shape[0] != matrix.shape[1]:
+        raise ValueError(f"PCN.reference_cov must be a square matrix, got shape {matrix.shape}")
+    if no_parameters is not None and matrix.shape != (no_parameters, no_parameters):
+        raise ValueError(f"PCN.reference_cov must have shape ({no_parameters}, {no_parameters}) "
+                         f"(the number of parameters), got {matrix.shape}")
+    if not np.all(np.isfinite(matrix)):
+        raise ValueError("PCN.reference_cov contains non-finite entries")
+    asymmetry = float(np.max(np.abs(matrix - matrix.T)))
+    if asymmetry > GENERALIZED_PCN_SYMMETRY_RTOL * max(1.0, float(np.max(np.abs(matrix)))):
+        raise ValueError(f"PCN.reference_cov must be symmetric, got max |S - S^T| = {asymmetry:.3g}")
+    matrix = 0.5 * (matrix + matrix.T)
+    eigenvalues, eigenvectors = np.linalg.eigh(matrix)
+    if eigenvalues[0] <= 0.0:
+        raise ValueError(f"PCN.reference_cov must be positive definite, got the eigenvalue {eigenvalues[0]:.6g} "
+                         "(eigenvalues must lie in (0, 1])")
+    if eigenvalues[-1] > 1.0 + GENERALIZED_PCN_EIGENVALUE_CLIP:
+        raise ValueError(f"PCN.reference_cov must have eigenvalues in (0, 1] (it is a posterior covariance in the "
+                         f"prior's internal coordinates, where the prior covariance is I), got the eigenvalue "
+                         f"{eigenvalues[-1]:.6g}")
+    eigenvalues = np.minimum(eigenvalues, 1.0)
+    reduced = 1.0 - eigenvalues > GENERALIZED_PCN_UNIT_TOLERANCE
+    return np.ascontiguousarray(eigenvectors[:, reduced]), eigenvalues[reduced].copy()
+
+
+def reference_cov_fingerprint(reference_cov: npt.ArrayLike) -> float:
+    """
+    Short fingerprint of a generalized pCN's ``reference_cov`` (2026-11-24): the first 52 bits of
+    the SHA-256 of its shape and float64 bytes, as a float (exact in float64). It travels in the
+    carry-over next to ``"beta_generalized"`` so that a tuned ``beta`` is handed on only to a
+    stage with the same matrix; numeric so that the carry-over prints and ``.npz`` file keep it.
+    """
+    array = np.ascontiguousarray(np.asarray(reference_cov, dtype=np.float64))
+    digest = hashlib.sha256(repr(array.shape).encode() + array.tobytes()).hexdigest()
+    return float(int(digest[:13], 16))
+
+
+def fingerprint_hex(fingerprint: float) -> str:
+    """The 13-hex-digit identifier of a :func:`reference_cov_fingerprint` value (2026-11-24): the same
+    string names the ``reference_cov_<hex>.npy`` file of the run output and labels the HTML report."""
+    return format(int(fingerprint), "013x")
+
+
+def is_unit_covariance(sd_or_cov: npt.ArrayLike) -> bool:
+    """``True`` iff ``sd_or_cov`` (scalar or vector of sds, or a covariance matrix) is exactly the
+    identity covariance -- what a generalized pCN needs of the internal prior (2026-11-24)."""
+    array = np.asarray(sd_or_cov, dtype=float)
+    if array.ndim <= 1:
+        return bool(np.all(array == 1.0))
+    return array.ndim == 2 and array.shape[0] == array.shape[1] \
+        and bool(np.array_equal(array, np.eye(array.shape[0])))
 
 
 class PCN(Proposal):  # preconditioned Crank-Nicolson proposal
@@ -301,10 +411,21 @@ class PCN(Proposal):  # preconditioned Crank-Nicolson proposal
     ``proposal_builder.py:_prior_is_gaussian``. Constructing this class directly with a
     non-Gaussian prior silently produces an incorrect chain; go through
     ``build_proposal``/``Stage(proposal=surrDAMH.proposals.PCN(...))`` instead of instantiating it by hand.
+
+    Generalized pCN (Rudolf & Sprungk 2018; 2026-11-24): with ``reference_cov = Sigma`` (eigenvalues
+    in ``(0, 1]``, prior covariance ``I``) the proposal is ``x' = m + A (x - m) + B xi``,
+    ``xi ~ N(0, I)``, with the SYMMETRIC ``A = V diag(sqrt(1 - beta^2 c)) V^T`` and
+    ``B = V diag(beta sqrt(c)) V^T`` (``Sigma = V diag(c) V^T``): ``A`` symmetric and ``A^2 + B^2 = I``
+    make it reversible w.r.t. ``N(m, I)``, so the acceptance stays the likelihood ratio. Only the
+    ``r`` directions with ``c_i < 1`` are stored (``V_r``, ``c_r``); the others are plain pCN, which
+    the formula writes as ``a0 = sqrt(1 - beta^2)`` plus corrections in ``V_r``. The coefficients
+    are computed from the CURRENT ``self.beta`` at every call (the adaptive subclass changes it).
+    ``Sigma = I`` (``r = 0``) proposes exactly what plain pCN proposes, bit for bit.
     """
 
     def __init__(self, no_parameters: int, beta: float, prior_mean: npt.NDArray,
-                 prior_sd_or_cov: npt.ArrayLike, seed: int = 0) -> None:
+                 prior_sd_or_cov: npt.ArrayLike, seed: int = 0,
+                 reference_cov: npt.ArrayLike | None = None) -> None:
         """
         Args:
             no_parameters: number of parameters
@@ -312,6 +433,9 @@ class PCN(Proposal):  # preconditioned Crank-Nicolson proposal
             prior_mean: mean of the Gaussian prior
             prior_sd_or_cov: standard deviations (1D) or covariance matrix (2D) of the prior
             seed: random seed for reproducibility
+            reference_cov: ``None`` (default) = plain pCN. A ``(d, d)`` symmetric matrix with
+                eigenvalues in ``(0, 1]`` = generalized pCN (2026-11-24, see the class
+                docstring); needs ``prior_sd_or_cov`` = the identity (``ValueError`` otherwise).
         """
         super().__init__()
         assert 0 < beta <= 1, f"pCN beta must be in (0, 1], got {beta}"
@@ -319,7 +443,21 @@ class PCN(Proposal):  # preconditioned Crank-Nicolson proposal
         self.beta = beta
         self.prior_mean = np.array(prior_mean)
         self._generator = np.random.RandomState(seed=seed)
+        self._multivariate_draw = _MultivariateNormalDraw()
         self._set_prior_covariance(prior_sd_or_cov)
+        # generalized pCN (2026-11-24): eigen-decomposition once; None/empty = plain pCN formula
+        self.generalized = reference_cov is not None
+        self._reference_vectors: npt.NDArray | None = None
+        self._reference_eigenvalues: npt.NDArray | None = None
+        self.reference_cov_fingerprint: float | None = None
+        if self.generalized:
+            if not is_unit_covariance(prior_sd_or_cov):
+                raise ValueError("generalized pCN (PCN.reference_cov) needs a prior with identity covariance "
+                                 "(any mean)")
+            vectors, eigenvalues = generalized_pcn_reference(reference_cov, no_parameters)
+            if eigenvalues.size > 0:  # r = 0: nothing to correct, the plain formula is used
+                self._reference_vectors, self._reference_eigenvalues = vectors, eigenvalues
+            self.reference_cov_fingerprint = reference_cov_fingerprint(reference_cov)
 
     def _set_prior_covariance(self, sd_or_cov: npt.ArrayLike) -> None:
         if np.isscalar(sd_or_cov):
@@ -340,8 +478,17 @@ class PCN(Proposal):  # preconditioned Crank-Nicolson proposal
         if self._is_diagonal:
             noise = self._generator.normal(np.zeros(self.no_parameters), self._prior_sd)
         else:
-            noise = self._generator.multivariate_normal(np.zeros(self.no_parameters), self._prior_cov)
-        return self.prior_mean + np.sqrt(1 - self.beta**2) * shift + self.beta * noise
+            noise = self._multivariate_draw(self._generator, np.zeros(self.no_parameters), self._prior_cov)
+        if self._reference_vectors is None:
+            return self.prior_mean + np.sqrt(1 - self.beta**2) * shift + self.beta * noise
+        # generalized pCN (2026-11-24): x' = m + A s + B xi with A, B symmetric functions of Sigma,
+        # written as plain pCN plus corrections in the r directions with c_i < 1
+        V, c = self._reference_vectors, self._reference_eigenvalues
+        a0 = np.sqrt(1 - self.beta**2)
+        a = np.sqrt(1.0 - self.beta**2 * c)
+        b = self.beta * np.sqrt(c)
+        return (self.prior_mean + a0 * shift + V @ ((a - a0) * (V.T @ shift))
+                + self.beta * noise + V @ ((b - self.beta) * (V.T @ noise)))
 
     def get_log_acceptance_probability(self, log_likelihood_proposed: float, log_likelihood_current: float,
                                        log_prior_proposed: float, log_prior_current: float) -> tuple[float, float]:
@@ -814,11 +961,12 @@ class PCN_adaptive(PCN):
 
     def __init__(self, no_parameters: int, beta: float, prior_mean: npt.NDArray,
                  prior_sd_or_cov: npt.ArrayLike, seed: int = 0,
-                 target_rate: float = 0.234, period: int = 10) -> None:
+                 target_rate: float = 0.234, period: int = 10,
+                 reference_cov: npt.ArrayLike | None = None) -> None:
         if not 0.0 < beta < 1.0:
             raise ValueError(f"adaptive pCN needs an initial beta strictly inside (0, 1), got {beta}")
         super().__init__(no_parameters=no_parameters, beta=beta, prior_mean=prior_mean,
-                         prior_sd_or_cov=prior_sd_or_cov, seed=seed)
+                         prior_sd_or_cov=prior_sd_or_cov, seed=seed, reference_cov=reference_cov)
         self.target_rate = float(target_rate)
         self.period = int(period)
         self.n = 0  # adapt() calls = outer iterations (adaptation_stats period)
@@ -907,14 +1055,22 @@ class PCN_adaptive(PCN):
 
     def carry_over(self) -> dict:
         if self._deferred_adaptation:
-            return {"beta": self._beta_from_logit()}  # the recursion's value (2026-10-23)
-        return {"beta": self.beta}  # key = PCN.beta (2026-09-21)
+            beta = self._beta_from_logit()  # the recursion's value (2026-10-23)
+        else:
+            beta = self.beta
+        if self.generalized:
+            # 2026-11-24: a generalized pCN's beta means something else than a plain one's: own key,
+            # with the fingerprint of its reference_cov (handed on only to a stage with the same matrix)
+            return {"beta_generalized": beta, "beta_generalized_reference": self.reference_cov_fingerprint}
+        return {"beta": beta}  # key = PCN.beta (2026-09-21)
 
     def adapted_summary(self) -> dict:
         """Diagnostic-only snapshot (see ``Proposal.adapted_summary``)."""
         if self._deferred_adaptation:
-            return {"beta": float(self._beta_from_logit())}
-        return {"beta": float(self.beta)}
+            beta = float(self._beta_from_logit())
+        else:
+            beta = float(self.beta)
+        return {"beta_generalized": beta} if self.generalized else {"beta": beta}
 
 
 #: upper bound on ``num_steps`` derived from ``Hamiltonian(integration_time=T)``: a dual averaging
@@ -1017,6 +1173,7 @@ class Hamiltonian(Proposal):
                              "length in time)")
         self.integration_time_jitter = jitter
         self._generator = np.random.RandomState(seed=seed)
+        self._multivariate_draw = _MultivariateNormalDraw()
         self.set_covariance(sd_or_cov=sd_or_cov)
         self.p_current_start: npt.NDArray # current momentum, will be set in propose_sample
         self.p_proposed_end: npt.NDArray # proposed momentum, will be set in propose_sample
@@ -1063,7 +1220,7 @@ class Hamiltonian(Proposal):
         return self._generator.normal(mean, self.sd_or_cov)
 
     def _generate_normal_sample_multivariate(self, mean: npt.NDArray) -> npt.NDArray:
-        return self._generator.multivariate_normal(mean, self.sd_or_cov)
+        return self._multivariate_draw(self._generator, mean, self.sd_or_cov)
 
     def propose_sample(self, current_sample: npt.NDArray) -> npt.NDArray:
         if self.integration_time_jitter > 0.0:

@@ -562,7 +562,8 @@ class Problem:
             # run manifest (WS4, library_notes/09_improvement_plan.md §0 principle 4): must never
             # abort a run, so any failure here is a printed warning, not an exception.
             try:
-                from surrDAMH.modules.manifest import build_run_manifest, write_run_manifest
+                from surrDAMH.modules.manifest import (build_run_manifest, write_reference_covs,
+                                                       write_run_manifest)
                 mpi_layout = {
                     "size_world": comm_world.Get_size(),
                     "no_samplers": conf.no_samplers,
@@ -582,6 +583,7 @@ class Problem:
                     manifest["lineage"] = _lineage
                 if _auto is not None:  # automatic runs only
                     manifest["auto"] = _auto
+                write_reference_covs(conf.output_dir, stages, manifest)  # generalized pCN matrices (2026-11-24)
                 write_run_manifest(conf.output_dir, manifest)
             except Exception as exc:
                 print(f"WARNING: failed to write run manifest: {exc}", flush=True)

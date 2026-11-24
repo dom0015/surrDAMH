@@ -47,6 +47,7 @@ Part B - posterior correctness (statistical, tolerance ``TOLERANCE_IN_SE`` = 4 b
     | B11  | adaptive pCN -> pCN with ``PCN(beta=None)`` (-n 3)                   | pooled beta hand-over      |
     | B12  | as B8 but the Hamiltonian stage is adaptive -> a fixed Hamiltonian   | pooled dual-averaged step  |
     |      | stage with ``Hamiltonian(step_size=None)`` (-n 4)                    | size hand-over             |
+    | B14  | as B11 with a generalized pCN ``PCN(reference_cov=Sigma)`` (-n 3)    | beta_generalized hand-over |
 
     Sizing: every run is kept to tens of seconds (a few 10^4 full-model evaluations per chain);
     the batch-means standard error is estimated inside each chain (batches never straddle a chain
@@ -1176,3 +1177,48 @@ def test_b13_fast_mode_like_chunks_with_the_covariance_mass(mpi_workspace, run_m
 
     _check_stage_posterior("B13 (DAMH-SMU, NN, covariance mass, T)", output_dir, "alg0002_DAMH-SMU", result,
                            linear_gaussian_problem)
+
+
+B14_ADAPTIVE_EVALUATIONS = 3_000
+B14_EVALUATIONS = 25_000
+
+B14_BODY = f"""
+    conf = surrDAMH.Configuration(output_dir=OUTPUT_DIR, no_parameters=2, no_observations=2,
+                                  use_collector=False, use_solvers_pool=True, no_solvers=2,
+                                  debug=True,  # the carry-over lines this test parses are printed only with debug
+                                  initial_sample_type="lhs")
+    assert conf.no_samplers == 2, conf.no_samplers
+    # an approximate Laplace covariance in the internal coordinates (likelihood weakened by 25 %)
+    sigma = np.linalg.inv(np.eye(2) + 0.75 * solver_module.A.T @ np.diag(solver_module.OBS_SD ** -2.0)
+                          @ solver_module.A)
+    stages = [Stage(algorithm="MH", proposal=PCN(reference_cov=sigma),
+                    max_evaluations={B14_ADAPTIVE_EVALUATIONS}),
+              Stage(algorithm="MH", proposal=PCN(reference_cov=sigma, adaptive=False),  # frozen consumer
+                    max_evaluations={B14_EVALUATIONS})]
+    assert stages[0].adaptive is True and stages[1].proposal.beta is None
+    problem = surrDAMH.Problem(solver_module.make_prior(), solver_module.make_likelihood(),
+                               solver=solver_spec())
+    sam = problem.run_sampling(conf, stages)
+    print("DRIVER FINISHED", flush=True)
+    """
+
+
+def test_b14_adaptive_generalized_pcn_then_generalized_pcn_with_the_pooled_beta(mpi_workspace, run_mpi,
+                                                                                linear_gaussian_problem):
+    """
+    B14 (2026-11-24): generalized pCN (``PCN(reference_cov=Sigma)``, Rudolf & Sprungk 2018) under MPI, as
+    B11: an adaptive stage followed by a frozen one with ``beta=None`` and the same ``Sigma``, two samplers
+    (``-n 3``). Checked: both samplers carry the same ``beta_generalized`` and the same fingerprint of
+    ``Sigma`` (and no plain ``beta``), and the frozen stage samples the closed-form posterior within 4 SE.
+    """
+    _check_problem_matches(mpi_workspace, linear_gaussian_problem)
+    result, output_dir = _run_case(mpi_workspace, run_mpi, "b14", B14_BODY, n=3, timeout=300)
+    assert "Message truncated" not in result.stdout + result.stderr, result.describe()
+
+    beta = _assert_identical_carry_over(result, "alg0000_MH-adaptive", "beta_generalized")
+    assert beta.size == 1 and 0.0 < float(beta[0]) <= 1.0, beta
+    _assert_identical_carry_over(result, "alg0000_MH-adaptive", "beta_generalized_reference")
+    assert not _carry_over_values(result.stdout, "alg0000_MH-adaptive", "beta"), result.describe()
+
+    _check_stage_posterior("B14 (generalized pCN with the pooled adapted beta)", output_dir, "alg0001_MH",
+                           result, linear_gaussian_problem)

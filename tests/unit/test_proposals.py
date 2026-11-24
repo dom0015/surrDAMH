@@ -1294,3 +1294,49 @@ def test_dual_averaging_adapted_summary_matches_carry_over(proposal_class):
     summary = proposal.adapted_summary()
     assert set(summary) == {"step_size"}
     assert summary["step_size"] == pytest.approx(proposal.carry_over()["step_size"])
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("d", [2, 7, 137])
+def test_cached_multivariate_draw_is_bitwise_multivariate_normal(d):
+    """2026-11-24: the cached-factor draw (no SVD per proposal) keeps numpy's draws and random
+    stream bit for bit: frozen random walk, pCN with a matrix prior covariance, Hamiltonian momentum."""
+    from surrDAMH.modules.proposals import _MultivariateNormalDraw
+    rng = np.random.RandomState(d)
+    root = rng.randn(d, d)
+    covariances = [root @ root.T / d,                                    # well conditioned
+                   root @ np.diag(np.logspace(-8, 2, d)) @ root.T,      # badly conditioned
+                   np.eye(d)]
+    for cov in covariances:
+        reference, generator, draw = np.random.RandomState(11), np.random.RandomState(11), _MultivariateNormalDraw()
+        for _ in range(20):
+            mean = rng.randn(d)
+            np.testing.assert_array_equal(draw(generator, mean, cov), reference.multivariate_normal(mean, cov))
+        assert generator.randint(10 ** 9) == reference.randint(10 ** 9)  # streams still aligned
+
+    cov = covariances[0]
+    walk, reference = GaussRandomWalk(no_parameters=d, sd_or_cov=cov, seed=3), np.random.RandomState(3)
+    x = rng.randn(d)
+    for _ in range(5):
+        np.testing.assert_array_equal(walk.propose_sample(x), reference.multivariate_normal(x, cov))
+    walk.set_covariance(2.0 * cov)  # a new matrix: the cached factor must not be reused
+    np.testing.assert_array_equal(walk.propose_sample(x), reference.multivariate_normal(x, 2.0 * cov))
+
+    pcn, reference = PCN(no_parameters=d, beta=0.3, prior_mean=np.zeros(d), prior_sd_or_cov=cov, seed=4), \
+        np.random.RandomState(4)
+    for _ in range(5):
+        noise = reference.multivariate_normal(np.zeros(d), cov)
+        np.testing.assert_array_equal(pcn.propose_sample(x), np.sqrt(1 - 0.3 ** 2) * x + 0.3 * noise)
+
+    hmc, reference = Hamiltonian(no_parameters=d, step_size=0.1, num_steps=2, sd_or_cov=cov, seed=5), \
+        np.random.RandomState(5)
+    for _ in range(5):
+        np.testing.assert_array_equal(hmc.generate_normal_sample(np.zeros(d)),
+                                      reference.multivariate_normal(np.zeros(d), cov))
+
+
+@pytest.mark.unit
+def test_cached_multivariate_draw_warns_for_a_non_psd_matrix():
+    from surrDAMH.modules.proposals import _MultivariateNormalDraw
+    with pytest.warns(RuntimeWarning, match="not symmetric positive-semidefinite"):
+        _MultivariateNormalDraw()(np.random.RandomState(0), np.zeros(2), np.array([[1.0, 2.0], [2.0, 1.0]]))

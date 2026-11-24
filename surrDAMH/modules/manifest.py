@@ -376,6 +376,48 @@ def build_run_manifest(conf, stages, prior, likelihood, *, runner: str,
     return manifest
 
 
+def _reference_cov_specs(spec: Any):
+    """Yield ``(spec, path)`` for every ``PCN`` spec with a ``reference_cov`` in ``spec``: the proposal
+    itself (``path == []``) or a ``Mixture`` component ``k`` (``path == [k]``)."""
+    if getattr(spec, "reference_cov", None) is not None:
+        yield spec, []
+    for k, component in enumerate(getattr(spec, "proposals", None) or []):
+        if type(spec).__name__ == "Mixture" and getattr(component, "reference_cov", None) is not None:
+            yield component, [k]
+
+
+def write_reference_covs(output_dir: str, stages: list, manifest: dict) -> list[str]:
+    """
+    Generalized pCN (2026-11-24): save every ``reference_cov`` matrix of the stages' proposals
+    (a ``PCN`` or a ``Mixture`` component) once as ``<output_dir>/sampling_output/reference_cov_<hex>.npy``
+    (``<hex>`` = the 13-hex-digit fingerprint, so equal matrices of several stages share a file) and
+    add ``"file"`` (relative to ``sampling_output``) and ``"fingerprint"`` (hex) to the matrix's
+    entry in ``manifest["stages"]``. Call on the process that writes the manifest, before
+    :func:`write_run_manifest`. A run without such a matrix writes nothing and changes nothing.
+    Returns the written paths.
+    """
+    from surrDAMH.modules.proposals import fingerprint_hex, reference_cov_fingerprint
+    written: list[str] = []
+    for stage, stage_entry in zip(stages, manifest.get("stages") or []):
+        spec = getattr(stage, "proposal", None)
+        proposal_entry = stage_entry.get("proposal")
+        if spec is None or not isinstance(proposal_entry, dict):
+            continue
+        for found, path in _reference_cov_specs(spec):
+            entry = proposal_entry if not path else proposal_entry["proposals"][path[0]]
+            matrix = np.ascontiguousarray(np.asarray(found.reference_cov, dtype=np.float64))
+            digest = fingerprint_hex(reference_cov_fingerprint(matrix))
+            relative = f"reference_cov_{digest}.npy"
+            target = os.path.join(output_dir, "sampling_output", relative)
+            if target not in written:
+                ensure_dir(os.path.join(output_dir, "sampling_output"))
+                np.save(target, matrix)
+                written.append(target)
+            entry["reference_cov"]["file"] = relative
+            entry["reference_cov"]["fingerprint"] = digest
+    return written
+
+
 def _manifest_path(output_dir: str) -> str:
     return os.path.join(output_dir, "sampling_output", "run_manifest.json")
 
@@ -401,6 +443,6 @@ def finalize_run_manifest(output_dir: str, extra: dict | None = None) -> None:
         json.dump(manifest, f, indent=2, sort_keys=True, default=str)
 
 
-__all__ = ["build_run_manifest", "write_run_manifest", "finalize_run_manifest", "lineage_entry",
+__all__ = ["build_run_manifest", "write_run_manifest", "write_reference_covs", "finalize_run_manifest", "lineage_entry",
           "MANIFEST_VERSION", "FORMAT_VERSION", "RunFormatError",
           "samples_columns", "raw_data_columns"]
