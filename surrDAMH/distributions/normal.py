@@ -3,8 +3,37 @@
 
 import numpy as np
 import numpy.typing as npt
+from scipy.linalg import cho_factor, cho_solve
 
 from surrDAMH.distributions.parent import Distribution
+
+#: Symmetry check of a full covariance (2026-11-27, note 46): ``max|C - C^T| <= COVARIANCE_SYMMETRY_RTOL *
+#: max|C|``. The Cholesky factor reads the lower triangle only (``np.linalg.solve`` used the whole matrix),
+#: so a visibly non-symmetric matrix is refused instead of being silently symmetrised.
+COVARIANCE_SYMMETRY_RTOL = 1e-10
+
+
+def _factorise_covariance(cov: npt.NDArray) -> tuple[npt.NDArray, bool]:
+    """
+    ``cho_factor(cov, lower=True)`` of a full covariance matrix, with readable errors (2026-11-27, note 46).
+
+    Raises:
+        ValueError: ``cov`` is not a finite square matrix, or not symmetric (``COVARIANCE_SYMMETRY_RTOL``).
+        numpy.linalg.LinAlgError (a ``ValueError``): ``cov`` is not positive definite.
+    """
+    cov = np.asarray(cov, dtype=float)
+    if cov.ndim != 2 or cov.shape[0] != cov.shape[1]:
+        raise ValueError(f"Normal: the covariance must be a square matrix, got shape {cov.shape}")
+    if not np.all(np.isfinite(cov)):
+        raise ValueError("Normal: the covariance contains non-finite entries")
+    asymmetry = float(np.max(np.abs(cov - cov.T), initial=0.0))
+    if asymmetry > COVARIANCE_SYMMETRY_RTOL * float(np.max(np.abs(cov), initial=0.0)):
+        raise ValueError(f"Normal: the covariance is not symmetric (max |C - C^T| = {asymmetry:.3e}); "
+                         "pass a symmetric matrix, e.g. 0.5 * (C + C.T)")
+    try:
+        return cho_factor(cov, lower=True)
+    except np.linalg.LinAlgError as exc:
+        raise np.linalg.LinAlgError(f"Normal: the covariance is not positive definite ({exc})") from None
 
 
 class Normal(Distribution):
@@ -17,8 +46,15 @@ class Normal(Distribution):
       in the same standard-normal internal space.
     - likelihood: ``Normal(mean=observed_data, sd=noise_sd)``, i.e. the data are the mean
       and ``sd`` is the noise level (scalar or one value per observation).
-    - correlated: ``Normal(mean=m, cov=C)``.
+    - correlated: ``Normal(mean=m, cov=C)``. ``C`` must be symmetric positive definite; it is
+      factorised once (Cholesky) at construction (2026-11-27).
     """
+
+    # 2026-11-27 (note 46): the Cholesky factor of a full covariance lives in this slot, OUTSIDE
+    # ``__dict__``: the pickle (``__getstate__``) and the cross-rank configuration fingerprint
+    # (``normalize_for_comparison`` reads ``__dict__``) stay those of d2cb8eb; ``__setstate__``
+    # recomputes the factor, also for pickles written before.
+    __slots__ = ("_cov_factor",)
 
     def __init__(self, mean: npt.ArrayLike | float = 0.0, cov: npt.NDArray | None = None,
                  sd: float | npt.NDArray = 1.0, dim: int | None = None):
@@ -48,6 +84,7 @@ class Normal(Distribution):
 
         if cov is not None:  # covariance matrix is given
             self.cov = np.array(cov)
+            self._cov_factor = _factorise_covariance(self.cov)
             self.logpdf = self.calculate_logpdf_multivariate
             self.grad_logpdf = self.calculate_grad_logpdf_multivariate
             self.rvs = self.calculate_rvs_multivariate
@@ -60,6 +97,16 @@ class Normal(Distribution):
             self.logpdf = self.calculate_logpdf_uncorrelated
             self.grad_logpdf = self.calculate_grad_logpdf_uncorrelated
             self.rvs = self.calculate_rvs_uncorrelated
+
+    def __getstate__(self) -> dict:
+        """Pickle state: ``__dict__`` only, as before 2026-11-27 (the Cholesky factor is not pickled)."""
+        return self.__dict__
+
+    def __setstate__(self, state: dict) -> None:
+        """Restores ``__dict__`` and recomputes the Cholesky factor of a full covariance (2026-11-27)."""
+        self.__dict__.update(state)
+        if "cov" in state:
+            self._cov_factor = _factorise_covariance(self.cov)
 
     def with_dimension(self, dim: int) -> "Normal":
         """
@@ -84,13 +131,15 @@ class Normal(Distribution):
     def calculate_logpdf_multivariate(self, sample):
         """Calculates logpdf of N(mean,cov) up to an additive constant."""
         v = self.mean - sample.ravel()
-        invCv = np.linalg.solve(self.cov, v)
+        # Cholesky factor from the constructor (2026-11-27); no finiteness check, so that a non-finite
+        # sample (a divergent leapfrog) gives a non-finite value, as np.linalg.solve did, not an exception
+        invCv = cho_solve(self._cov_factor, v, check_finite=False)
         return -0.5*np.dot(v, invCv)
 
     def calculate_grad_logpdf_multivariate(self, sample):
         """Gradient of logpdf of N(mean,cov) up to an additive constant."""
         v = self.mean - sample.ravel()
-        return np.linalg.solve(self.cov, v)
+        return cho_solve(self._cov_factor, v, check_finite=False)
 
     def get_covariance(self) -> npt.NDArray:
         """Returns covariance matrix or vector of standard deviations."""

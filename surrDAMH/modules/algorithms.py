@@ -1053,16 +1053,12 @@ class AlgorithmBase:
         else:
             argument = parameters.copy()
         assert self.surrogate_evaluator is not None
-        evaluation = self.surrogate_evaluator(np.array([argument]))[0]
-        # S1: the gradient of the surrogate likelihood actually used (corrected when the error model is on)
-        vector = -self.likelihood_surrogate.grad_logpdf(evaluation)
-        try:
-            gradient, _ = self.surrogate_evaluator.vjp(np.array(argument), vector)
-            return gradient
-        except NotImplementedError:
-            jacobian, evaluation = self.surrogate_evaluator.jacobian(np.array(argument))
-            # TODO: do not compute again
-            return - jacobian.T @ self.likelihood_surrogate.grad_logpdf(evaluation)
+        # S1: the gradient of the surrogate likelihood actually used (corrected when the error model is on).
+        # 2026-11-27 (note 46): one evaluator call; the outputs it computes at `argument` only form this
+        # vector (the base-class default is the former __call__ + vjp / jacobian code, bit for bit)
+        likelihood_surrogate = self.likelihood_surrogate
+        return self.surrogate_evaluator.vjp_from_output(
+            argument, lambda evaluation: -likelihood_surrogate.grad_logpdf(evaluation))
 
     def _compute_log_prior_gradient(self, parameters: npt.NDArray) -> npt.NDArray:
         # calculates prior part of grad(U(q)). i.e. grad(-log_prior)

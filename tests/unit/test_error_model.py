@@ -569,14 +569,14 @@ REFERENCE_MD5 = {
     "damh_s2/samples/alg0001_DAMH-SMU/rank0000.csv": "119ed45575c554fece6f6bdf614d3720",  # C1b rebase (S2 exact step reads the shared statistics)
     "damh_s2/subchain_stats/alg0001_DAMH-SMU/rank0000.csv": "31a4fc6796756b40abdbda54b8eec0d9",  # C1b rebase (S2 exact step reads the shared statistics)
     "hmc/last_sample/alg0000_MH/rank0000.npz": "61bd523fd8debf84cdcde0e12ba7f6af",
-    "hmc/last_sample/alg0001_DAMH-SMU/rank0000.npz": "4188ed9240b00e2f6f34f85f4c92df1d",
+    "hmc/last_sample/alg0001_DAMH-SMU/rank0000.npz": "5beff4c91b8423d40350727e26561475",  # 2026-11-27 rebase (note 46: NN gradient from one recorded float32 pass)
     "hmc/notes/alg0000_MH/rank0000.csv": "fea7956b9ed1c1f9d35bb7b61df58f47",
     "hmc/notes/alg0001_DAMH-SMU/rank0000.csv": "d9ffcca5294efb682a5c995ed181a5d4",
     "hmc/raw_data/alg0000_MH/rank0000.csv": "a887e268b665cccbdbe87d0495b091b4",
-    "hmc/raw_data/alg0001_DAMH-SMU/rank0000.csv": "e8e82b2611f862a1cc9536bd0779c5e0",
+    "hmc/raw_data/alg0001_DAMH-SMU/rank0000.csv": "3c2b4385e18c2e25461ba730d70f44e1",  # 2026-11-27 rebase (note 46: NN gradient from one recorded float32 pass)
     "hmc/samples/alg0000_MH/rank0000.csv": "382318f7bb471692939f1d9f9d29ccfe",
-    "hmc/samples/alg0001_DAMH-SMU/rank0000.csv": "4cab45b09896beff0649f793b265620f",
-    "hmc/subchain_stats/alg0001_DAMH-SMU/rank0000.csv": "eab51a0096fd6ab644a423e40e8b68ba",
+    "hmc/samples/alg0001_DAMH-SMU/rank0000.csv": "8c88c25741900c66e7b08aabf1ce6517",  # 2026-11-27 rebase (note 46: NN gradient from one recorded float32 pass)
+    "hmc/subchain_stats/alg0001_DAMH-SMU/rank0000.csv": "aecc74b64dafda1664e2095101bbd8f3",  # 2026-11-27 rebase (note 46: NN gradient from one recorded float32 pass)
     "poly/last_sample/alg0000_MH/rank0000.npz": "f1229e06b00e628437c1a21dfa0caf3b",
     "poly/last_sample/alg0001_DAMH-SMU/rank0000.npz": "61ef32141102f63146b1d99e72983bcc",
     "poly/notes/alg0000_MH/rank0000.csv": "75b22009fa7e28745769ef1549a66bdc",

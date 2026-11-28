@@ -27,6 +27,7 @@ expected to as well. The file:line-referenced conformance table is
 | `__call__(X)` | `X: (n, no_parameters)` → **`(n, no_observations)`, always 2-D, including `n == 1`**. There is no single-point overload: call `evaluator(x.reshape(1, -1))[0]`. |
 | `jacobian(x)` | `x: (no_parameters,)` → `(J: (no_observations, no_parameters), y: (no_observations,))`. Single point only: a batched argument raises `ValueError`. `NotImplementedError` if the evaluator cannot differentiate. |
 | `vjp(x, v)` | `→ (J(x).T @ v, y)`. The base class derives it from `jacobian`; override it if a reverse-mode path is cheaper. |
+| `vjp_from_output(x, f)` | `→ J(x).T @ f(y(x))` (2026-11-27), the per-leapfrog-step likelihood gradient (`f = -grad log L~`). The base class calls `__call__`, then `vjp` (or `jacobian`); override it if one pass can give both the outputs and the gradient (`PyTorchNNEvaluator` does). `y(x)` only forms the vector and is not returned. |
 | `supports_gradients()` | Whether this instance provides derivatives. |
 | `set_use_gradients(enabled)` | Optional hook; silently no-ops for evaluators without gradients. |
 | `averageable_state()` | Optional (S3, 2026-10-09): the parameters as a dict of float64 numpy arrays that may be averaged entrywise (copies; same keys/shapes for every evaluator of one architecture), or `None` (base default: not averageable). Used by `Stage.polyak_averaging`. `PyTorchNNEvaluator` returns its floating `state_dict` entries. |

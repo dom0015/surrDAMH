@@ -902,6 +902,48 @@ earlier per-workstream layout; no entry's substance changed, only its grouping.
   9.4e4 before, 12.7 now; at 10 000 iterations 4.5e4 before, 56 now; acceptance over iterations 100-300
   0.00 before, 0.20 now. Tests: `tests/unit/test_shrinkage_target.py`.
 
+- **Cheaper leapfrog step on the neural-network surrogate** (2026-11-27, note 46
+  `46_leapfrog_step_cost_2026-11-27.md`, item 32 of `10_manual_review_notes.md`). Three changes, none of
+  which touches the values stored on chain states (`PyTorchNNEvaluator.__call__` via
+  `_get_surrogate_observations`, unchanged), MPI messages, seeds or output formats. **Results of runs are not
+  bit-identical to commit `d2cb8eb`:**
+  1. `Normal(mean=, cov=)` factorises the covariance once (`scipy.linalg.cho_factor`, lower) at construction;
+     `logpdf`/`grad_logpdf` use `cho_solve(..., check_finite=False)` instead of `np.linalg.solve` per call
+     (a non-finite sample still gives a non-finite value, no exception). The covariance is now checked: not
+     square, non-finite, not symmetric (`max|C - C^T| > 1e-10 max|C|`, `COVARIANCE_SYMMETRY_RTOL`) raises
+     `ValueError`, not positive definite raises `numpy.linalg.LinAlgError` (a `ValueError`) at construction;
+     before, a non-symmetric or indefinite but invertible matrix was accepted. The factor is kept in a slot
+     outside `__dict__`: the pickle and the cross-rank configuration fingerprint are those of `d2cb8eb`, and
+     `__setstate__` recomputes the factor (pickles written before load). `CorrectedNormal` reuses that factor
+     (no second factorisation; its results are bit-identical). The scalar/diagonal (`sd`) branch is unchanged.
+     **Sample stream:** every log-likelihood with a full noise covariance (every MH/DAMH/pCN acceptance ratio)
+     differs from before in the last bits (Cholesky instead of LU), so an accept/reject decision can flip in
+     rare cases.
+  2. New `Evaluator.vjp_from_output(datapoint, vector_function) -> gradient` (`J(x)^T vector_function(y(x))`);
+     `AlgorithmBase._compute_surrogate_log_likelihood_gradient` calls it with `vector_function = -grad log L~`.
+     The base-class default is the former code of that function (`__call__`, then `vjp`, or `jacobian` on
+     `NotImplementedError`), so evaluators with only `jacobian`/`vjp` give bit-identical gradients (all pinned
+     run fingerprints of `test_tempered_hamiltonian.py`, `test_mixture.py`, `test_prior_bound.py` unchanged).
+     `PyTorchNNEvaluator` overrides it with ONE recorded forward pass whose outputs form the vector, and one
+     backward pass (before: a float32 `__call__` for the vector plus a separate forward/backward in `vjp`).
+     **Sample stream:** with the network, the vector now comes from the recorded pass instead of `__call__`,
+     so Hamiltonian trajectories (and through them the proposals) differ in the last digits.
+  3. `PyTorchNNEvaluator.jacobian`/`vjp` run in the model's own precision (float32 for a network built here)
+     without `model.double()` / `model.float()` per call. A float64 model now stays float64 (before, `finally:
+     self.model.float()` converted it to float32 permanently). **Sample stream:** network gradients are float32
+     (relative difference to the former float64 gradient 2e-7 to 7e-7 on the networks measured, note 46), so
+     Hamiltonian trajectories differ in the last digits. The float64 alternative (a float64 model copy) was
+     not implemented.
+
+  Pinned values re-based (the network Hamiltonian runs; the accept/reject sequence of that run is unchanged,
+  samples differ by at most 6.6e-7): the four `hmc/.../alg0001_DAMH-SMU` entries of `REFERENCE_MD5` in
+  `tests/unit/test_polyak.py` and `tests/unit/test_error_model.py` (changed by change 2 and again by change 3).
+  `test_polyak.py::test_hamiltonian_damh_uses_the_averaged_network_gradients` now compares exactly with the
+  vector from the recorded pass and with `rtol=1e-5` against the vector from `__call__` (change 2). Tests:
+  `tests/unit/test_leapfrog_step_cost.py`. Measured single-thread cost per call (137 -> 3 x 256 -> 100, 100 x 100
+  covariance; machine under load 9–12, indicative, medians of 98 timings): gradient path 299 -> 117 µs, `logpdf`
+  31 -> 5.9 µs, `grad_logpdf` 30 -> 5.6 µs, surrogate value unchanged (30 µs); note 46 §3.
+
 ### Bug fixes
 
 - **A matrix-covariance Gaussian draw ran an SVD at every proposal (2026-11-24; found by the study of

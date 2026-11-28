@@ -145,8 +145,9 @@ class CorrectedNormal(Normal):
                  sd: npt.NDArray | None = None) -> None:
         if cov is not None:
             super().__init__(mean=np.asarray(mean, dtype=float), cov=np.asarray(cov, dtype=float))
-            from scipy.linalg import cho_factor
-            self._cho = cho_factor(self.cov, lower=True)
+            # the factor Normal.__init__ computed (the same cho_factor(cov, lower=True) call; 2026-11-27):
+            # no second factorisation
+            self._cho = self._cov_factor
         else:
             super().__init__(mean=np.asarray(mean, dtype=float), sd=np.asarray(sd, dtype=float))
             self._cho = None

@@ -1960,3 +1960,47 @@ complete; robust pre-rejects ~70 %, fast ~20 %; posterior means differ at the Mo
     proposal at d = 137). To review: the bit identity relies on numpy's legacy `RandomState.multivariate_normal`
     algorithm (frozen by numpy's compatibility policy; checked with numpy 2.2.6); the non-PSD warning now appears
     once per matrix instead of at every draw.
+
+32. **Cheaper leapfrog step on the neural-network surrogate (2026-11-27, author's specification
+    `surrdamh_leapfrog_prompt_2026-11-27.md`, implemented by a delegated agent, uncommitted; note 46
+    `46_leapfrog_step_cost_2026-11-27.md`, CHANGELOG "Behaviour changes" 2026-11-27).** (1) `Normal(cov=)`
+    factorised once (Cholesky, `cho_solve(check_finite=False)`), (2) `Evaluator.vjp_from_output(datapoint,
+    vector_function)` with a base-class default equal to the former `__call__` + `vjp`/`jacobian` code and a
+    one-pass override in `PyTorchNNEvaluator`, (3) `PyTorchNNEvaluator.jacobian`/`vjp` in the model's own
+    precision (float32) without per-call `model.double()`/`model.float()`. Runs are NOT bit-identical to
+    `d2cb8eb`. Single-thread, loaded machine: gradient path 299 -> 117 µs, `logpdf` 31 -> 5.9 µs.
+    **[decide]** (a) The choices made without the specification: method name/signature (`vjp_from_output`,
+    returns the gradient only); the Cholesky factor kept in a `__slots__` slot with `__getstate__`/
+    `__setstate__` (pickle and cross-rank fingerprint unchanged, factor recomputed on unpickling) instead of a
+    plain attribute; symmetry tolerance `COVARIANCE_SYMMETRY_RTOL = 1e-10` relative to `max|C|`; a non-positive
+    definite covariance raises `numpy.linalg.LinAlgError`, the other malformed cases `ValueError`; precision =
+    dtype of the model's first parameter; input and vector still rounded to float32 before the pass.
+    (b) New refusals: a non-symmetric or indefinite `Normal(cov=)` now fails at construction (before: any
+    invertible matrix was accepted). (c) Network gradients/Jacobians are float32 arrays now (relative
+    difference to the former float64 gradient 2e-7 to 7e-7 on the networks measured); whether that is accurate
+    enough for long trajectories of the production network is the open "Accuracy study" of note 46. The
+    float64-copy alternative was not implemented. (d) Re-based pins: the four `hmc/.../alg0001_DAMH-SMU` md5s
+    in `test_polyak.py` and `test_error_model.py` (changes 2 and 3; accept/reject sequence of that run
+    unchanged, samples within 6.6e-7), and the exact assertion of
+    `test_polyak.py::test_hamiltonian_damh_uses_the_averaged_network_gradients` (vector now from the recorded
+    pass; old `__call__`-vector comparison kept with `rtol=1e-5`). (e) The specification's test-list remark
+    "`test_proposals.py` (divergence stops calling the gradient)" names the existing test
+    `test_leapfrog_stops_integrating_once_the_trajectory_is_not_finite` (reading corrected 2026-11-28; first
+    recorded as not attributable); it passed unchanged after every change, as all of `test_proposals.py` did.
+    *Tests:* unit 1020 + 1 skipped before and after change 1; 5 failures after change 2 (the four pins + the
+    exact assertion), 4 after change 3 (the pins again), resolved as in (d); new
+    `tests/unit/test_leapfrog_step_cost.py` (27); MPI 69 passed after every change. *Not done:* the measurement
+    inside a 12-chain run; the optional steps of the specification.
+
+    *Addendum (2026-11-27, accuracy study, note 46 §7).* Independent before/after study against an exported copy
+    of `d2cb8eb` (scripts and results in `tmp_leapfrog_cost_2026-11-27/accuracy/`, runs in
+    `out_leapfrog_accuracy_2026-11-27/`). Surrogate values (`__call__`) bit-identical; Cholesky vs LU `logpdf`
+    equally accurate against a 50-digit reference (both unreliable from condition number ~1e10 at |log L| ~ 5e5);
+    float32 differentiation adds a relative gradient error of ~5e-7 (max 4e-5 for smooth activations); paired
+    runs make identical accept/reject decisions. **Pre-existing finding to review (not caused by these changes,
+    not fixed):** the vector `grad_logpdf(y)` is formed from the float32 surrogate output, whose rounding error
+    relative to the noise sd grows as the noise shrinks; near the posterior mode the surrogate gradient then
+    loses its digits in BOTH the old and the new path (median relative error 3.5e-3 at noise sd = 1e-2 of the
+    output scale, 1.7e-2 at 1e-3, 0.86 at 1e-4). The same float32 rounding is in the stored surrogate
+    log-likelihood values. A float64 copy of the model for the backward pass would not remove it; forming the
+    residual in float64 would (changes the values path, i.e. the chain's law at rounding level: author decision).

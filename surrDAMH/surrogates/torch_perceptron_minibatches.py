@@ -1,6 +1,7 @@
 import copy
 import os
 import warnings
+from typing import Callable
 from typing import Literal
 from typing import cast
 
@@ -157,25 +158,31 @@ class PyTorchNNEvaluator(Evaluator):
                 f"Expected datapoints with shape ({self.no_parameters},), got {datapoints_array.shape}"
             )
 
-        # Cast model weights to float64 for Jacobian computation to reduce
-        # chain-rule floating-point accumulation errors across layers.
-        self.model.double()
-        try:
-            scale_tensor = torch.tensor(self.output_scale, dtype=torch.float64, device="cpu")
-            mean_tensor = torch.tensor(self.output_mean, dtype=torch.float64, device="cpu")
+        # In the model's own precision (2026-11-27, note 46; float32 for a network built here): the
+        # weights are no longer cast to float64 and back on every call.
+        dtype = self._gradient_dtype()
+        scale_tensor = torch.tensor(self.output_scale, dtype=dtype, device="cpu")
+        mean_tensor = torch.tensor(self.output_mean, dtype=dtype, device="cpu")
 
-            def model_fn(x: torch.Tensor) -> torch.Tensor:
-                return self.model(x).reshape(self.no_observations) * scale_tensor + mean_tensor
+        def model_fn(x: torch.Tensor) -> torch.Tensor:
+            return self.model(x).reshape(self.no_observations) * scale_tensor + mean_tensor
 
-            x = torch.tensor(datapoints_array, dtype=torch.float64, device="cpu")
-            # Forward-mode AD: requires no_parameters=45 passes instead of
-            # no_observations=72 passes that reverse-mode would need.
-            jac = torch.func.jacfwd(model_fn)(x)  # shape: (no_observations, no_parameters)
-            evaluation = model_fn(x)
-        finally:
-            self.model.float()
+        x = torch.tensor(datapoints_array, dtype=dtype, device="cpu")
+        # Forward-mode AD: requires no_parameters=45 passes instead of
+        # no_observations=72 passes that reverse-mode would need.
+        jac = torch.func.jacfwd(model_fn)(x)  # shape: (no_observations, no_parameters)
+        evaluation = model_fn(x)
 
         return jac.detach().cpu().numpy(), evaluation.detach().cpu().numpy()
+
+    def _gradient_dtype(self) -> torch.dtype:
+        """
+        The precision of ``jacobian``, ``vjp`` and ``vjp_from_output`` (2026-11-27, note 46): the dtype of
+        the network's parameters -- float32 for a network built by this library (the precision of
+        ``__call__``), float64 for one converted with ``.double()``, which stays float64.
+        """
+        parameter = next(self.model.parameters(), None)
+        return parameter.dtype if parameter is not None else torch.float32
 
     def vjp(self, datapoint: npt.NDArray, vector: npt.NDArray) -> tuple[npt.NDArray, npt.NDArray]:
         if not self.use_gradients:
@@ -187,31 +194,62 @@ class PyTorchNNEvaluator(Evaluator):
                 f"Expected datapoint with shape ({self.no_parameters},), got {datapoint_array.shape}"
             )
 
+        vector_array = self._checked_vector(vector)
+        return self._recorded_vjp(datapoint_array, lambda evaluation: vector_array)
+
+    def vjp_from_output(self, datapoint: npt.NDArray,
+                        vector_function: Callable[[npt.NDArray], npt.NDArray]) -> npt.NDArray:
+        """
+        ``J(x)^T @ vector_function(y(x))`` in ONE recorded forward pass and one backward pass (2026-11-27,
+        note 46), instead of the base class's ``__call__`` + ``vjp`` (two forward passes). ``y(x)`` is the
+        output of that recorded pass (the precision of ``vjp``) and is used only to form the vector; the
+        chain's surrogate values still come from ``__call__`` alone (see ``Evaluator.vjp_from_output``).
+        """
+        if not self.use_gradients:
+            raise RuntimeError("Surrogate gradients are disabled for this PyTorch evaluator")
+
+        datapoint_array = np.asarray(datapoint, dtype=np.float32)
+        if datapoint_array.shape != (self.no_parameters,):
+            raise ValueError(
+                f"Expected datapoint with shape ({self.no_parameters},), got {datapoint_array.shape}"
+            )
+        gradient, _ = self._recorded_vjp(datapoint_array, lambda evaluation: self._checked_vector(
+            vector_function(evaluation)))
+        return gradient
+
+    def _checked_vector(self, vector: npt.NDArray) -> npt.NDArray:
         vector_array = np.asarray(vector, dtype=np.float32)
         if vector_array.shape != (self.no_observations,):
             raise ValueError(
                 f"Expected vector with shape ({self.no_observations},), got {vector_array.shape}"
             )
+        return vector_array
 
-        self.model.double()
-        try:
-            scale_tensor = torch.tensor(self.output_scale, dtype=torch.float64, device="cpu")
-            mean_tensor = torch.tensor(self.output_mean, dtype=torch.float64, device="cpu")
-            x = torch.tensor(datapoint_array, dtype=torch.float64, device="cpu", requires_grad=True)
-            vector_tensor = torch.tensor(vector_array, dtype=torch.float64, device="cpu")
+    def _recorded_vjp(self, datapoint_array: npt.NDArray,
+                      vector_function: Callable[[npt.NDArray], npt.NDArray]) -> tuple[npt.NDArray, npt.NDArray]:
+        """
+        The body shared by ``vjp`` and ``vjp_from_output`` (2026-11-27): one recorded forward pass at the
+        checked float32 ``datapoint_array``, ``vector_function`` applied to its outputs (returns a checked
+        float32 vector), one backward pass, all in the model's own precision (``_gradient_dtype``; no
+        per-call weight conversion since 2026-11-27). Returns ``(gradient, evaluation)``.
+        """
+        dtype = self._gradient_dtype()
+        scale_tensor = torch.tensor(self.output_scale, dtype=dtype, device="cpu")
+        mean_tensor = torch.tensor(self.output_mean, dtype=dtype, device="cpu")
+        x = torch.tensor(datapoint_array, dtype=dtype, device="cpu", requires_grad=True)
 
-            evaluation = self.model(x).reshape(self.no_observations) * scale_tensor + mean_tensor
-            gradient = torch.autograd.grad(
-                evaluation,
-                x,
-                grad_outputs=vector_tensor,
-                retain_graph=False,
-                create_graph=False,
-            )[0]
-        finally:
-            self.model.float()
+        evaluation = self.model(x).reshape(self.no_observations) * scale_tensor + mean_tensor
+        evaluation_array = evaluation.detach().cpu().numpy()
+        vector_tensor = torch.tensor(vector_function(evaluation_array), dtype=dtype, device="cpu")
+        gradient = torch.autograd.grad(
+            evaluation,
+            x,
+            grad_outputs=vector_tensor,
+            retain_graph=False,
+            create_graph=False,
+        )[0]
 
-        return gradient.detach().cpu().numpy(), evaluation.detach().cpu().numpy()
+        return gradient.detach().cpu().numpy(), evaluation_array
 
     def supports_gradients(self) -> bool:
         return self.use_gradients

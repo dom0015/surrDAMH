@@ -3,7 +3,7 @@
 
 import copy
 import warnings
-from typing import Literal
+from typing import Callable, Literal
 
 import numpy as np
 import numpy.typing as npt
@@ -112,6 +112,34 @@ class Evaluator:
         """
         jacobian, evaluation = self.jacobian(datapoint)
         return jacobian.T @ vector, evaluation
+
+    def vjp_from_output(self, datapoint: npt.NDArray,
+                        vector_function: Callable[[npt.NDArray], npt.NDArray]) -> npt.NDArray:
+        """
+        Returns ``J(x)^T @ vector_function(y)`` for one sample, ``y`` being this evaluator's output at
+        ``x`` (2026-11-27, note 46). ``AlgorithmBase._compute_surrogate_log_likelihood_gradient`` calls
+        it with ``vector_function(y) = -likelihood_surrogate.grad_logpdf(y)`` once per leapfrog step.
+        ``y`` serves ONLY to form the vector and is not returned: the surrogate values stored on chain
+        states always come from ``__call__``.
+
+        Base class: exactly the computation that function did before 2026-11-27, so an evaluator that
+        implements only ``jacobian`` (or ``vjp``) gives bit-identical gradients: ``y = self(x[None])[0]``,
+        then ``vjp(x, vector_function(y))``; if ``vjp`` raises ``NotImplementedError``, ``jacobian(x)``
+        with the vector formed from the jacobian's own evaluation. ``PyTorchNNEvaluator`` overrides it
+        with one recorded forward pass.
+
+        datapoint shape: (no_parameters,)
+        vector_function: (no_observations,) -> (no_observations,)
+        output gradient shape: (no_parameters,)
+        """
+        evaluation = self(np.array([datapoint]))[0]
+        vector = vector_function(evaluation)
+        try:
+            gradient, _ = self.vjp(np.array(datapoint), vector)
+            return gradient
+        except NotImplementedError:
+            jacobian, evaluation = self.jacobian(np.array(datapoint))
+            return jacobian.T @ vector_function(evaluation)
 
     def supports_gradients(self) -> bool:
         """Return whether this evaluator can provide input derivatives."""

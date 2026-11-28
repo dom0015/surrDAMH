@@ -356,14 +356,14 @@ REFERENCE_MD5 = {
     "damh/samples/alg0001_DAMH-SMU/rank0000.csv": "c2211b4695237033761a93a41ed0bed3",
     "damh/subchain_stats/alg0001_DAMH-SMU/rank0000.csv": "7f2355c2d894386d38b2060b1e3ef9dd",
     "hmc/last_sample/alg0000_MH/rank0000.npz": "61bd523fd8debf84cdcde0e12ba7f6af",
-    "hmc/last_sample/alg0001_DAMH-SMU/rank0000.npz": "4188ed9240b00e2f6f34f85f4c92df1d",
+    "hmc/last_sample/alg0001_DAMH-SMU/rank0000.npz": "5beff4c91b8423d40350727e26561475",  # 2026-11-27 rebase (note 46: NN gradient from one recorded float32 pass)
     "hmc/notes/alg0000_MH/rank0000.csv": "e2d6ee45cea7e757453442abf5fd57d2",
     "hmc/notes/alg0001_DAMH-SMU/rank0000.csv": "960dc40eb927b69ad391d4014b2bc4e2",
     "hmc/raw_data/alg0000_MH/rank0000.csv": "b0206c82552f5e182fee821a694c0489",
-    "hmc/raw_data/alg0001_DAMH-SMU/rank0000.csv": "f40ebdff2217ce0fba5a59167f76e853",
+    "hmc/raw_data/alg0001_DAMH-SMU/rank0000.csv": "396bcdae8417a7c04b4988069518a301",  # 2026-11-27 rebase (note 46: NN gradient from one recorded float32 pass)
     "hmc/samples/alg0000_MH/rank0000.csv": "efbdd98ce2507cbf74584226efc4bbcd",
-    "hmc/samples/alg0001_DAMH-SMU/rank0000.csv": "a289de2b047172ca987e8cd9e37f752c",
-    "hmc/subchain_stats/alg0001_DAMH-SMU/rank0000.csv": "02ab38632fa94dea4938e039a4e15665",
+    "hmc/samples/alg0001_DAMH-SMU/rank0000.csv": "acf584ce97524277b747b0e9e1e978fd",  # 2026-11-27 rebase (note 46: NN gradient from one recorded float32 pass)
+    "hmc/subchain_stats/alg0001_DAMH-SMU/rank0000.csv": "a9c5893504a3015cb276f9673faabde0",  # 2026-11-27 rebase (note 46: NN gradient from one recorded float32 pass)
 }
 
 
@@ -532,10 +532,14 @@ def test_hamiltonian_damh_uses_the_averaged_network_gradients(tmp_path, installs
     g_manual, e_manual = manual.vjp(x, v)
     np.testing.assert_allclose(g_installed, g_manual, rtol=1e-5, atol=1e-6)
     np.testing.assert_allclose(e_installed, e_manual, rtol=1e-5, atol=1e-6)
-    # and the gradient the proposal sees is the one of the installed (averaged) network
+    # and the gradient the proposal sees is the one of the installed (averaged) network; since 2026-11-27
+    # (note 46, change 2) its vector comes from the recorded pass (= vjp's own evaluation), not from __call__
     grad = algo._compute_surrogate_log_likelihood_gradient(x)
-    expected, _ = algo.surrogate_evaluator.vjp(x, -algo.likelihood.grad_logpdf(algo.surrogate_evaluator(x[None, :])[0]))
+    _, recorded = algo.surrogate_evaluator.vjp(x, v)
+    expected, _ = algo.surrogate_evaluator.vjp(x, -algo.likelihood.grad_logpdf(recorded))
     np.testing.assert_array_equal(grad, expected)
+    from_call, _ = algo.surrogate_evaluator.vjp(x, -algo.likelihood.grad_logpdf(algo.surrogate_evaluator(x[None, :])[0]))
+    np.testing.assert_allclose(grad, from_call, rtol=1e-5, atol=1e-6)
     assert not np.allclose(g_installed, candidates[-1].vjp(x, v)[0])
 
 
