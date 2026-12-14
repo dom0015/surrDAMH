@@ -47,8 +47,10 @@ chain plus the held-out test set below, not per chain. `time_limit` is wall-cloc
 whole run instead, used to size the stages' `Stage.time_limit` rather than
 `Stage.max_evaluations`.
 
-**Both modes sample the exact posterior** — the difference is only how fast the chain mixes on a
-hard problem, never whether it is biased:
+**Neither mode is exact in the strict sense**: the proposal (and the surrogate) keep adapting during
+the counted chunks, so the chain is not Markov and a bias is possible (measured for a dual-averaged
+Hamiltonian step). Every DAMH step still targets the exact posterior for the surrogate installed at
+that moment. The modes differ in how fast the chain mixes on a hard problem:
 
 - `mode="robust"` (default): the DAMH chunks propose with an adaptive `RandomWalk()`.
 - `mode="fast"`: the DAMH chunks propose with `Hamiltonian(integrator="dimension_robust",

@@ -185,6 +185,93 @@ def test_jitter_validation_and_records(capsys):
     assert proposal.integration_time_jitter == 0.4 and proposal.resolution["integration_time_jitter"] == 0.4
 
 
+def _cheap(proposal):
+    """Gradients of a standard normal: free to evaluate, so thousands of steps stay cheap."""
+    proposal.set_gradient_functions(lambda x: np.zeros_like(x), lambda x: -np.asarray(x, dtype=float))
+    return proposal
+
+
+def test_max_num_steps_default_custom_and_none():
+    import warnings
+    from surrDAMH.modules.proposals import num_steps_for_integration_time
+    assert num_steps_for_integration_time(3.0, 1e-9) == INTEGRATION_TIME_MAX_STEPS == 1000
+    assert num_steps_for_integration_time(3.0, 1e-9, 50) == 50
+    assert num_steps_for_integration_time(3.0, 1e-3, None) == 3000
+    assert num_steps_for_integration_time(3.0, 0.1, 50) == 30
+    with pytest.raises(ValueError, match="no cap"):
+        num_steps_for_integration_time(1e300, 1e-300, None)  # ratio overflows to inf
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        assert Hamiltonian(no_parameters=2, step_size=1e-6, num_steps=None, integration_time=1.0).num_steps == 1000
+        assert Hamiltonian(no_parameters=2, step_size=1e-6, num_steps=None, integration_time=1.0,
+                           max_num_steps=40).num_steps == 40
+    uncapped = _cheap(Hamiltonian(no_parameters=2, step_size=2e-4, num_steps=None, integration_time=1.0,
+                                  max_num_steps=None))
+    assert uncapped.num_steps == 5000
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # no cap, so nothing to warn about
+        uncapped.propose_sample(np.zeros(2))
+    assert uncapped.num_steps == 5000
+    # an explicit num_steps is never capped
+    assert Hamiltonian(no_parameters=2, num_steps=5000).num_steps == 5000
+    # jittered length: the cap setting applies as well
+    jit = _cheap(Hamiltonian(no_parameters=2, step_size=1e-3, num_steps=None, integration_time=3.0,
+                             integration_time_jitter=0.5, max_num_steps=None, seed=2))
+    jit.propose_sample(np.zeros(2))
+    assert 1500 <= jit.last_num_steps <= 4500
+
+
+def test_max_num_steps_warns_once_when_it_shortens():
+    import warnings
+    with pytest.warns(RuntimeWarning, match="shortened from 100 to max_num_steps=60"):  # at construction
+        proposal = Hamiltonian(no_parameters=2, step_size=0.01, num_steps=None, integration_time=1.0,
+                               max_num_steps=60)
+    assert proposal.num_steps == 60
+    proposal = _cheap(Hamiltonian(no_parameters=2, step_size=0.02, num_steps=None, integration_time=1.0,
+                                  max_num_steps=60))  # 50 <= 60: no warning yet
+    with pytest.warns(RuntimeWarning, match=r"shortened from 100 to max_num_steps=60.*max_num_steps=None"):
+        proposal.set_step_size(0.01)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        proposal.set_step_size(0.005)  # shortened again (200 -> 60): no second warning
+        proposal.propose_sample(np.zeros(2))
+    assert proposal.num_steps == 60
+
+
+def test_max_num_steps_construction_warning_and_no_warning_below_cap():
+    import warnings
+    with pytest.warns(RuntimeWarning, match="shortened from 1000000 to max_num_steps=1000"):
+        Hamiltonian(no_parameters=2, step_size=1e-6, num_steps=None, integration_time=1.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        Hamiltonian(no_parameters=2, step_size=0.01, num_steps=None, integration_time=1.0)  # 100 < 1000
+
+
+def test_max_num_steps_validation_spec_and_records():
+    for bad in (0, -5, 2.5, "10", True):
+        with pytest.raises(ValueError, match="max_num_steps must be a positive integer or None"):
+            HamiltonianSpec(integration_time=1.0, max_num_steps=bad)
+        with pytest.raises(ValueError, match="max_num_steps must be a positive integer or None"):
+            Hamiltonian(no_parameters=2, num_steps=None, integration_time=1.0, max_num_steps=bad)
+    with pytest.raises(ValueError, match="needs integration_time"):
+        HamiltonianSpec(num_steps=10, max_num_steps=50)
+    with pytest.raises(ValueError, match="needs integration_time"):
+        HamiltonianSpec(max_num_steps=None)
+    assert HamiltonianSpec(num_steps=10, max_num_steps=1000).max_num_steps == 1000
+    assert HamiltonianSpec().max_num_steps == 1000
+    default = build_proposal(Stage(algorithm="MH", proposal=HamiltonianSpec(integration_time=1.0)),
+                             _conf(), _prior(), seed=1)
+    assert default.max_num_steps == 1000 and "max_num_steps" not in default.resolution  # manifest unchanged
+    stage = Stage(algorithm="MH", proposal=HamiltonianSpec(integration_time=1.0, step_size=0.1, max_num_steps=None))
+    assert "max_num_steps=None (no cap)" in stage.describe()
+    proposal = build_proposal(stage, _conf(), _prior(), seed=1)
+    assert proposal.max_num_steps is None and proposal.resolution["max_num_steps"] is None
+    with pytest.warns(RuntimeWarning):
+        capped = build_proposal(Stage(algorithm="MH", proposal=HamiltonianSpec(
+            integration_time=1.0, step_size=0.1, max_num_steps=7)), _conf(), _prior(), seed=1)
+    assert capped.max_num_steps == 7 and capped.num_steps == 7 and capped.resolution["max_num_steps"] == 7
+
+
 def test_jittered_damh_stage_samples_the_posterior(tmp_path):
     stages = [Stage(algorithm="MH", proposal=RandomWalk(), max_evaluations=500),
               Stage(algorithm="DAMH", proposal=HamiltonianSpec(mass="covariance", integration_time=math.pi / 2,

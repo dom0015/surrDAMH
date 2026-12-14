@@ -632,6 +632,7 @@ def _reference_runs(root, kwargs):
         surrogate_updater=_poly())
 
 
+@pytest.mark.pinned
 @pytest.mark.parametrize("kwargs", [{}, {"surrogate_error_model": False}], ids=["default", "explicit_false"])
 def test_flag_off_is_byte_identical_to_the_code_before_s1(tmp_path, kwargs):
     _reference_runs(tmp_path, kwargs)
@@ -641,7 +642,7 @@ def test_flag_off_is_byte_identical_to_the_code_before_s1(tmp_path, kwargs):
             produced[os.path.relpath(path, str(tmp_path)).replace("/sampling_output", "")] = _md5(path)
     assert set(produced) == set(REFERENCE_MD5)
     changed = sorted(key for key, expected in REFERENCE_MD5.items() if produced[key] != expected)
-    assert not changed, f"changed against the code before S1: {changed}"
+    assert not changed, f"changed against the code before S1: { {key: produced[key] for key in changed} }"
 
 
 def test_stage_field_type_and_star():

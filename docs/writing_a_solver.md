@@ -85,19 +85,32 @@ spawned children is always an absolute path. A relative path like
 documented `cd toy_examples/` step) is therefore resolved against the working directory
 of the process that builds the spec — build the spec before any `os.chdir`.
 
-What this does **not** fix: a spawned child does not inherit the parent's `sys.path`, so
-if your *solver module itself* imports something that is only reachable via
-`Configuration.paths_to_append`, the child still fails with a `ModuleNotFoundError`
-(finding M18 — `paths_to_append` is applied only in the process that constructs
-`Configuration`, and children unpickle `conf` without running `__post_init__`). Put such
-directories on `PYTHONPATH` instead, which children do inherit.
+**What a spawned child can import.** A child is started as `python process_CHILD.py`
+and does not inherit the parent's `sys.path`; in particular the directory of your driver
+script is not on it. The library therefore takes care of three things:
+
+- the child receives a plain `SolverSpec` with the four fields above, even if you pass a
+  subclass (such as the `toy_examples` `SolverSpecExample*` classes), so the module that
+  defines the subclass need not be importable in the child;
+- the library's own package directory is removed from the child's `sys.path`, so a local
+  module named like a library module (`solvers`, `core`, `stages`, ...) is not shadowed by
+  the library file;
+- `Configuration.paths_to_append` is applied in the child as well, each entry made
+  absolute against the launching working directory.
+
+So if your *solver module* imports local code from another directory, list that directory
+in `paths_to_append` (or put it on `PYTHONPATH`, which children inherit). If the import
+still fails, the child stops with a `ModuleNotFoundError` naming the missing module, the
+solver file and the `sys.path` it searched. One case remains outside the library's reach:
+objects of your own classes inside `solver_parameters` are unpickled before
+`paths_to_append` is applied, so their module must be on `PYTHONPATH`.
 
 ## How the pool spawns children
 
 With `use_solvers_pool=True`, the rank at `Configuration.rank_solvers_pool` spawns
 `no_solvers` children via `MPI.COMM_SELF.Spawn(sys.executable, [process_CHILD.py,
 solver_id, output_dir], maxprocs=solver_maxprocs)` and broadcasts `[conf, solver_spec]`
-to each; every child then loops: receive parameters, call
+(as the child-safe copies described above) to each; every child then loops: receive parameters, call
 `solver.set_parameters`/`get_observations`, send the result back, until it receives the
 terminate signal. The pool rank itself never calls the solver directly — it only routes
 requests from sampler ranks to whichever child is free. See `docs/running.md` for the

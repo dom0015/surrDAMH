@@ -45,6 +45,24 @@ def check_declared_solver_sizes(declared, conf: Configuration, solver_id: int, s
                     f"{name}={value}, but the run is configured with {name}={configured}")
 
 
+def child_payload(conf: Configuration, solver_spec: SolverSpec) -> list:
+    """
+    The ``[conf, solver_spec]`` pair broadcast to every spawned solver child, made loadable there.
+
+    The child does not see the launching script's directory on ``sys.path``, so it must be able
+    to unpickle both objects without user modules: ``solver_spec`` is replaced by a plain
+    ``SolverSpec`` with the same four fields (a user subclass would be pickled by reference to
+    its module), and ``conf`` by ``Configuration._copy_for_solver_child()`` (no user objects,
+    absolute ``paths_to_append``). The originals are not modified.
+    """
+    child_conf = conf._copy_for_solver_child()
+    child_spec = SolverSpec(solver_module_path=solver_spec.solver_module_path,
+                            solver_module_name=solver_spec.solver_module_name,
+                            solver_class_name=solver_spec.solver_class_name,
+                            solver_parameters=solver_spec.solver_parameters)
+    return [child_conf, child_spec]
+
+
 class CommunicationWithChild:
     def __init__(self, conf: Configuration, solver_spec: SolverSpec, solver_output_dir: str, solver_id: int) -> None:
         child_process_path = os.path.dirname(os.path.abspath(__file__))
@@ -53,7 +71,7 @@ class CommunicationWithChild:
                                         maxprocs=conf.solver_maxprocs)
         self.tag = 0
         self.received_data = np.zeros((conf.no_observations,))
-        self.comm.bcast([conf, solver_spec], root=MPI.ROOT)
+        self.comm.bcast(child_payload(conf, solver_spec), root=MPI.ROOT)
         # C2 (2026-10-08): every child rank reports the sizes its solver declares (matching
         # gather in process_CHILD.py, right after get_solver_from_spec)
         declared = self.comm.gather(None, root=MPI.ROOT)

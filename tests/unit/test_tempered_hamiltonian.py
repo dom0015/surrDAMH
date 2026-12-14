@@ -131,6 +131,7 @@ _OFF_REFERENCE = {
 }
 
 
+@pytest.mark.pinned
 @pytest.mark.parametrize("integrator", ["leapfrog", "dimension_robust"])
 def test_untempered_hamiltonian_runs_are_byte_identical_to_before_c3(tmp_path, integrator):
     """Every output file (incl. ``notes``) of fixed and adaptive bare Hamiltonian runs hashes exactly

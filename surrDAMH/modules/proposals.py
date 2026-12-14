@@ -1079,13 +1079,21 @@ class PCN_adaptive(PCN):
 INTEGRATION_TIME_MAX_STEPS = 1000
 
 
-def num_steps_for_integration_time(integration_time: float, step_size: float) -> int:
-    """``num_steps = max(1, round(T / step_size))``, capped at ``INTEGRATION_TIME_MAX_STEPS``
-    (``1`` for a non-finite ratio)."""
+def num_steps_for_integration_time(integration_time: float, step_size: float,
+                                   max_num_steps: int | None = INTEGRATION_TIME_MAX_STEPS) -> int:
+    """``num_steps = max(1, round(T / step_size))``, capped at ``max_num_steps`` (default
+    ``INTEGRATION_TIME_MAX_STEPS``; ``None``: no cap). ``1`` for a non-finite ratio (with a cap, an
+    infinite ratio gives the cap; without one it is an error)."""
     ratio = float(integration_time) / float(step_size)
     if not np.isfinite(ratio):
-        return 1 if ratio != np.inf else INTEGRATION_TIME_MAX_STEPS
-    return int(min(INTEGRATION_TIME_MAX_STEPS, max(1, round(ratio))))
+        if ratio != np.inf:
+            return 1
+        if max_num_steps is None:
+            raise ValueError(f"integration_time={integration_time} / step_size={step_size} is infinite and "
+                             "max_num_steps=None sets no cap")
+        return int(max_num_steps)
+    steps = max(1, round(ratio))
+    return int(steps if max_num_steps is None else min(max_num_steps, steps))
 
 
 class Hamiltonian(Proposal):
@@ -1100,7 +1108,7 @@ class Hamiltonian(Proposal):
 
     def __init__(self, no_parameters, step_size=0.1, num_steps=10, sd_or_cov=1.0, seed=0,
                  integration_time=None, integration_time_jitter=0.0,
-                 tempered_fraction=0.0, tempered_beta=1.0, likelihood_weight=1.0) -> None:
+                 max_num_steps=INTEGRATION_TIME_MAX_STEPS, tempered_fraction=0.0, tempered_beta=1.0, likelihood_weight=1.0) -> None:
         """
         Hamiltonian proposal with leapfrog integrator for Hamiltonian dynamics.
 
@@ -1116,7 +1124,7 @@ class Hamiltonian(Proposal):
             seed: random seed for reproducibility
             integration_time: trajectory length ``T`` in time (C1, 2026-10-11), alternative to
                 ``num_steps``: ``num_steps = max(1, round(T / step_size))`` (at most
-                ``INTEGRATION_TIME_MAX_STEPS``), recomputed by every ``set_step_size``, so the
+                ``max_num_steps``), recomputed by every ``set_step_size``, so the
                 trajectory length stays ``T`` while a dual averaging adapts the step.
             integration_time_jitter: ``j`` in ``[0, 1)`` (C1b, 2026-10-11), only with
                 ``integration_time``: every trajectory draws ``u ~ Uniform(1 - j, 1 + j)`` from this
@@ -1127,6 +1135,11 @@ class Hamiltonian(Proposal):
                 trajectory is a reversible (volume-preserving, momentum-flip) proposal and the
                 mixture over lengths is reversible as well. Breaks the near-periodicity of a
                 fixed ``T`` that makes HMC antithetic for some functionals (Neal 2011 §5.4.5).
+            max_num_steps: cap on the ``num_steps`` derived from ``integration_time`` (also for
+                the jittered length): a positive int, default ``INTEGRATION_TIME_MAX_STEPS`` (1000),
+                or ``None`` for no cap. Only used with ``integration_time``; an explicit
+                ``num_steps`` is never capped. The first trajectory the cap shortens gives a
+                ``RuntimeWarning`` (once per proposal).
             tempered_fraction, tempered_beta: tempered trajectory (C3, 2026-10-12, note 30): per
                 trajectory of ``L`` steps, ``n_t = min(floor(f L), L // 2)`` and ``sqrt_alpha =
                 beta^(-1/(2 n_t))`` (``_tempering``); the momentum is multiplied by ``sqrt_alpha``
@@ -1155,13 +1168,18 @@ class Hamiltonian(Proposal):
         super().__init__()
         self.no_parameters = no_parameters
         self.step_size = step_size
+        if max_num_steps is not None and (isinstance(max_num_steps, bool) or not isinstance(max_num_steps, (int, np.integer))
+                                          or max_num_steps < 1):
+            raise ValueError(f"max_num_steps must be a positive integer or None, got {max_num_steps!r}")
+        self.max_num_steps = None if max_num_steps is None else int(max_num_steps)
+        self._cap_warned = False
         if integration_time is not None:
             if num_steps is not None:
                 raise ValueError("give either num_steps or integration_time, not both")
             if not float(integration_time) > 0.0:
                 raise ValueError(f"integration_time must be positive, got {integration_time}")
             self.integration_time = float(integration_time)
-            self.num_steps = num_steps_for_integration_time(self.integration_time, float(step_size))
+            self.num_steps = self._steps_for_time(self.integration_time, float(step_size))
         else:
             self.integration_time = None
             self.num_steps = 10 if num_steps is None else num_steps
@@ -1205,12 +1223,25 @@ class Hamiltonian(Proposal):
             self._mass_eigenvalues = eigenvalues
             self._mass_eigenvectors = eigenvectors
 
+    def _steps_for_time(self, integration_time: float, step_size: float) -> int:
+        """``num_steps_for_integration_time`` with this proposal's cap; warns once when the cap shortens."""
+        steps = num_steps_for_integration_time(integration_time, step_size, self.max_num_steps)
+        ratio = float(integration_time) / float(step_size)
+        uncapped = round(ratio) if np.isfinite(ratio) else steps
+        if steps < uncapped and not self._cap_warned:
+            self._cap_warned = True
+            warnings.warn(f"Hamiltonian: the trajectory of integration_time={integration_time:g} with step size "
+                          f"{step_size:g} was shortened from {uncapped} to max_num_steps={steps} leapfrog steps; "
+                          "raise the cap with Hamiltonian(max_num_steps=...) or remove it with max_num_steps=None.",
+                          RuntimeWarning, stacklevel=2)
+        return steps
+
     def set_step_size(self, step_size: float) -> None:
         """Install a new leapfrog step size; with ``integration_time`` set, ``num_steps`` follows
         as ``max(1, round(T / step_size))`` (C1). Nothing else derived from the step is cached."""
         self.step_size = float(step_size)
         if self.integration_time is not None:
-            self.num_steps = num_steps_for_integration_time(self.integration_time, self.step_size)
+            self.num_steps = self._steps_for_time(self.integration_time, self.step_size)
 
     def mass_matrix(self) -> npt.NDArray:
         """The mass ``M`` as a full ``(d, d)`` matrix (the resolved mass the carry-over compares)."""
@@ -1228,7 +1259,7 @@ class Hamiltonian(Proposal):
             # self.num_steps keeps the nominal T / step_size, the trajectory uses its own count
             u = self._generator.uniform(1.0 - self.integration_time_jitter, 1.0 + self.integration_time_jitter)
             nominal_num_steps = self.num_steps
-            self.num_steps = num_steps_for_integration_time(self.integration_time * u, self.step_size)
+            self.num_steps = self._steps_for_time(self.integration_time * u, self.step_size)
             self.last_num_steps = self.num_steps
             try:
                 self.p_current_start = self.generate_normal_sample(np.zeros((self.no_parameters,)))

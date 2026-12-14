@@ -392,6 +392,7 @@ def _network_reference_runs(root, kwargs):
         surrogate_updater=_net())
 
 
+@pytest.mark.pinned
 @pytest.mark.parametrize("kwargs", [{}, {"polyak_averaging": False}], ids=["default", "explicit_false"])
 def test_flag_off_is_byte_identical_to_the_code_before_s3_with_the_network(tmp_path, kwargs):
     _network_reference_runs(tmp_path, kwargs)
@@ -401,7 +402,7 @@ def test_flag_off_is_byte_identical_to_the_code_before_s3_with_the_network(tmp_p
             produced[os.path.relpath(path, str(tmp_path)).replace("/sampling_output", "")] = _stripped_md5(path, kind)
     assert set(produced) == set(REFERENCE_MD5)
     changed = sorted(key for key, expected in REFERENCE_MD5.items() if produced[key] != expected)
-    assert not changed, f"changed against the code before S3: {changed}"
+    assert not changed, f"changed against the code before S3: { {key: produced[key] for key in changed} }"
 
 
 # ---------------------------------------------------------------------------------------------

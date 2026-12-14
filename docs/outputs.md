@@ -293,7 +293,7 @@ with the source run's own manifest embedded), and `lineage` (a continuation made
 burn-in discount), `posterior_statistics_discounted_from_n` (C1b: the count before the discount
 of a `burn_in=True` stage, else `null`), and for a
 Hamiltonian stage `mass_source` (`"spec"`, `"covariance (n=...)"`, `"identity (no statistics)"`),
-`integration_time`, `integration_time_jitter` (C1b), `num_steps_initial`, `step_size_initial` (after a
+`integration_time`, `integration_time_jitter` (C1b), `max_num_steps` (only when not the default 1000), `num_steps_initial`, `step_size_initial` (after a
 restart: the rescaled step) and `dual_averaging` (`"fresh"`, `"continued"`, `"restarted (mass
 changed)"` — C1b; C1 wrote `"fresh (mass changed)"` — or `null` for a fixed step) with
 `mass_change_r` (C1b: the relative spectral-norm mass change the decision used, `null` when no

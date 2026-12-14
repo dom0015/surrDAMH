@@ -242,6 +242,7 @@ def _reference_runs(root, s2_kwargs):
         surrogate_evaluator=LinearGradientEvaluator())
 
 
+@pytest.mark.pinned
 @pytest.mark.parametrize("s2_kwargs", [{}, {"exact_step_probability": 0.0, "audit_prerejected": 0.0}],
                          ids=["defaults", "explicit_zero"])
 def test_fields_at_zero_are_byte_identical_to_the_code_before_s2(tmp_path, s2_kwargs):
@@ -257,7 +258,7 @@ def test_fields_at_zero_are_byte_identical_to_the_code_before_s2(tmp_path, s2_kw
             produced[os.path.relpath(path, str(tmp_path)).replace("/sampling_output", "")] = digest
     assert set(produced) == set(REFERENCE_MD5)
     changed = sorted(key for key, expected in REFERENCE_MD5.items() if produced[key] != expected)
-    assert not changed, f"changed against the code before S2: {changed}"
+    assert not changed, f"changed against the code before S2: { {key: produced[key] for key in changed} }"
 
 
 # ---------------------------------------------------------------------------------------------

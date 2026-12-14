@@ -410,6 +410,7 @@ def _md5_of(output_dir, key):
     return hashlib.md5(content).hexdigest()
 
 
+@pytest.mark.pinned
 @pytest.mark.parametrize("kwargs", [{"prior_bound": None}, {}], ids=["unbounded", "default_bound"])
 def test_runs_inside_the_box_are_byte_identical_to_the_code_before_s0(tmp_path, kwargs):
     def problem():
@@ -426,7 +427,8 @@ def test_runs_inside_the_box_are_byte_identical_to_the_code_before_s0(tmp_path, 
         surrogate_updater=PolynomialSklearnUpdater(no_parameters=2, no_observations=2, max_degree=2))
     for run_name, files in REFERENCE_MD5.items():
         for key, expected in files.items():
-            assert _md5_of(tmp_path / run_name, key) == expected, f"{run_name}/{key} changed"
+            observed = _md5_of(tmp_path / run_name, key)
+            assert observed == expected, f"{run_name}/{key} changed: observed md5 {observed}"
 
 
 # ---------------------------------------------------------------------------------------------

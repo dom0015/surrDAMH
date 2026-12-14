@@ -6,6 +6,8 @@ Created on Sun Feb 28 12:32:40 2021
 @author: simona
 """
 
+import copy
+import os
 import sys
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -109,15 +111,13 @@ def normalize_for_comparison(value: Any, _depth: int = 0) -> Any:
 # torch_threads is a performance-only knob (intra-op CPU thread count for torch) and does
 # not affect the posterior, acceptance rate or surrogate accuracy.
 #
-# Ineffective for spawned children: paths_to_append is appended to sys.path in the
-# process that constructs this Configuration only -- it does NOT reach solver-pool
-# children spawned by MPI.Comm.Spawn, which unpickle conf without running __post_init__
-# (finding M18). It is kept for the ranks that do run in this process, but a solver
-# module must be reachable without it: since WS5, SolverSpec resolves
-# solver_module_path to an absolute path on the launching rank, so the spawned children
-# receive an absolute path (see docs/writing_a_solver.md). A solver module whose own
-# *imports* need paths_to_append still fails in the child -- put those on PYTHONPATH
-# instead.
+# paths_to_append is appended to sys.path in the process that constructs this
+# Configuration (__post_init__) and, separately, in every solver-pool child spawned by
+# MPI.Comm.Spawn: those unpickle conf without running __post_init__, so process_CHILD
+# applies the list itself after the solvers pool has made each entry absolute against its
+# own working directory (_copy_for_solver_child). The solver module itself needs no
+# path entry: SolverSpec stores an absolute solver_module_path (see
+# docs/writing_a_solver.md).
 #
 # Removed field (2026-09-17, decision 5 / WS8): pickled_observations. Passing it now
 # raises TypeError: Configuration.__init__() got an unexpected keyword argument
@@ -190,13 +190,13 @@ class Configuration:
             no DAMH-SMU). MH-only stages work with any combination of ``use_collector``
             and ``use_solvers_pool``. Default: ``True``. (posterior-affecting)
         paths_to_append: Directories appended to ``sys.path`` in the process that builds
-            this ``Configuration`` only; spawned solver processes do not see them. For those,
-            set the ``PYTHONPATH`` environment variable of the launching command, e.g.
+            this ``Configuration`` and in the spawned solver processes of the solvers pool
+            (relative entries are taken against the launching working directory). Use it for
+            local code the solver module imports; the solver module itself needs no path:
+            ``SolverSpec`` stores its absolute file location. Alternatively set
+            ``PYTHONPATH`` for the launching command, e.g.
             ``PYTHONPATH=/path/to/my_models mpiexec -n 4 python3 -m mpi4py script.py`` (with
-            Open MPI across several nodes add ``-x PYTHONPATH``); spawned children inherit
-            that environment. The solver module itself needs no path: ``SolverSpec`` stores
-            its absolute file location. Only the module's own imports of other local code
-            need ``PYTHONPATH``. Default: ``None``.
+            Open MPI across several nodes add ``-x PYTHONPATH``). Default: ``None``.
         initial_sample_type: How the first sample of each chain is drawn: ``"lhs"``,
             ``"prior"``, ``"user_specified"``, or ``"continued"``. Default: ``"prior"``. (posterior-affecting)
         initial_samples_distribution: Distribution to draw the initial sample from, in the
@@ -482,6 +482,24 @@ class Configuration:
         assert self.paths_to_append is not None
         for path in self.paths_to_append:
             sys.path.append(path)
+
+    def _copy_for_solver_child(self) -> "Configuration":
+        """
+        Shallow copy broadcast to the spawned solver children of the solvers pool.
+
+        The children do not see the launching script's directory on ``sys.path``, so the copy
+        holds no object of a user-defined class: ``initial_samples_distribution`` (unused by a
+        child, possibly a user class) is ``None``, also in the requested-value snapshot.
+        ``paths_to_append`` is made absolute against this process's working directory, so a
+        child can apply it wherever it starts. ``self`` is not modified.
+        """
+        child = copy.copy(self)
+        child.paths_to_append = [os.path.abspath(path) for path in (self.paths_to_append or [])]
+        child.initial_samples_distribution = None
+        child._requested_posterior_fields = dict(self._requested_posterior_fields)
+        if "initial_samples_distribution" in child._requested_posterior_fields:
+            child._requested_posterior_fields["initial_samples_distribution"] = None
+        return child
 
     def describe(self, use_surrogate_gradients_requested: bool | None = None) -> str:
         """

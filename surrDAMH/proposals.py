@@ -137,15 +137,21 @@ class Hamiltonian:
         num_steps: leapfrog steps per proposal. ``None`` (default): 10, unless
             ``integration_time`` is given (giving both raises ``ValueError``).
         integration_time: trajectory length ``T`` in time, instead of ``num_steps``: every
-            proposal uses ``num_steps = max(1, round(T / step_size))`` (at most 1000), recomputed
+            proposal uses ``num_steps = max(1, round(T / step_size))`` (at most ``max_num_steps``, default 1000), recomputed
             whenever the dual averaging changes the step, so the trajectory length stays ``T``
             while the step adapts (C1, 2026-10-11).
         integration_time_jitter: ``j`` in ``[0, 1)``, only with ``integration_time`` (C1b,
             2026-10-11): every trajectory uses the length ``T u`` with ``u ~ Uniform(1 - j, 1 + j)``
             drawn from the proposal's own generator (``num_steps = max(1, round(T u / step_size))``,
-            at most 1000). ``0.0`` (default) draws nothing. Valid because the length is drawn
+            same cap). ``0.0`` (default) draws nothing. Valid because the length is drawn
             independently of the state (a mixture of reversible kernels is reversible); it removes
             the antithetic behaviour of a fixed ``T`` (e.g. the deficit of ESS for second moments).
+        max_num_steps: cap on the ``num_steps`` derived from ``integration_time`` (also for the
+            jittered length): a positive int (default 1000) or ``None`` for no cap. A cap that
+            shortens a trajectory gives a ``RuntimeWarning`` once per proposal. Only with
+            ``integration_time`` (a value other than 1000 with ``num_steps`` raises ``ValueError``);
+            an explicit ``num_steps`` is never capped. Recorded in the manifest's
+            ``proposal_resolution`` when it differs from 1000.
         mass: mass matrix as a scalar, a vector of per-parameter values, or a matrix; 1.0 is
             the natural choice for the standard-normal internal prior. ``"covariance"``: the
             inverse of the chain's posterior covariance estimate (the regularised precision of
@@ -204,6 +210,7 @@ class Hamiltonian:
     target_rate: float | None = None
     integration_time: float | None = None
     integration_time_jitter: float = 0.0
+    max_num_steps: int | None = 1000
     tempered_fraction: float = 0.0
     tempered_beta: float = 1.0
     likelihood_weight: float = 1.0
@@ -222,6 +229,12 @@ class Hamiltonian:
                 raise ValueError(f"Hamiltonian.integration_time must be positive, got {self.integration_time!r}")
         elif self.num_steps is None:
             self.num_steps = 10
+        cap = self.max_num_steps
+        if cap is not None and (isinstance(cap, bool) or not isinstance(cap, (int, np.integer)) or cap < 1):
+            raise ValueError(f"Hamiltonian.max_num_steps must be a positive integer or None, got {cap!r}")
+        if self.integration_time is None and cap != 1000:
+            raise ValueError("Hamiltonian: max_num_steps caps the steps derived from integration_time; "
+                             "it needs integration_time (an explicit num_steps is never capped)")
         jitter = float(self.integration_time_jitter)
         if not 0.0 <= jitter < 1.0:
             raise ValueError(f"Hamiltonian.integration_time_jitter must be in [0, 1), got {self.integration_time_jitter!r}")

@@ -98,3 +98,21 @@ def test_describe_block_stays_short_for_a_three_stage_run():
                     surrogate_model_updates=False)]
     block = "\n".join([conf.describe()] + [stage.describe(i) for i, stage in enumerate(stages)])
     assert len(block.splitlines()) <= 40, block
+
+
+@pytest.mark.unit
+def test_stage_describe_warns_about_adaptation_in_counted_stage():
+    from surrDAMH.proposals import PCN, Hamiltonian
+    text = Stage(algorithm="MH", proposal=Hamiltonian(), max_evaluations=10).describe()
+    assert "WARNING: the proposal adapts" in text and "bias has been measured" in text
+    assert "burn_in=True" in text and "Hamiltonian(step_size=...)" in text
+    assert "PCN(beta=...)" in Stage(algorithm="MH", proposal=PCN(), max_evaluations=10).describe()
+
+
+@pytest.mark.unit
+def test_stage_describe_no_adaptation_warning_when_pinned_or_not_counted():
+    from surrDAMH.proposals import Hamiltonian
+    assert "WARNING" not in Stage(algorithm="MH", proposal=RandomWalk(scale=0.1), max_evaluations=10).describe()
+    assert "WARNING" not in Stage(algorithm="MH", proposal=Hamiltonian(adaptive=False), max_evaluations=10).describe()
+    assert "WARNING" not in Stage(algorithm="MH", proposal=RandomWalk(), burn_in=True, max_evaluations=10).describe()
+    assert "WARNING" not in Stage(algorithm="MH", proposal=RandomWalk(), is_excluded=True, max_evaluations=10).describe()

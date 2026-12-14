@@ -442,6 +442,7 @@ _FIXED_BLOCK_REFERENCE = {
 }
 
 
+@pytest.mark.pinned
 def test_fixed_block_runs_are_byte_identical_to_before_c2(tmp_path):
     """Every output file of a run with fixed Block proposals (MH, DAMH, DAMH + Hamiltonian
     sub-proposal) hashes exactly as before C2; no adaptive_stats and no resolution keys appear.

@@ -84,3 +84,51 @@ def test_probe_ignores_non_finite_probe_points():
     assert _evaluator_is_finite_on(evaluator, parameters) is True
     assert _evaluator_is_finite_on(evaluator, np.array([[np.nan, 1.0]])) is True
     assert evaluator.calls == 1  # only the batch that had a finite row was evaluated
+
+
+# ---------------------------------------------------------------------------
+# Snapshot rows with non-finite parameters or observations are kept out of
+# surrogate training and quality monitoring.
+# ---------------------------------------------------------------------------
+
+from surrDAMH.process_COLLECTOR import _finite_snapshot_rows  # noqa: E402
+
+
+@pytest.mark.unit
+def test_finite_snapshots_are_returned_unchanged():
+    snapshots = [np.zeros((3, 2)), np.ones((3, 4)), np.ones((3, 1))]
+    kept, no_dropped = _finite_snapshot_rows(snapshots)
+    assert no_dropped == 0
+    assert kept is snapshots  # the very same arrays: nothing is copied when nothing is dropped
+
+
+@pytest.mark.unit
+def test_empty_snapshot_batch_is_returned_unchanged():
+    snapshots = [np.empty((0, 2)), np.empty((0, 4)), np.empty((0, 1))]
+    kept, no_dropped = _finite_snapshot_rows(snapshots)
+    assert no_dropped == 0 and kept is snapshots
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+def test_non_finite_rows_are_dropped(value):
+    parameters = np.arange(8.0).reshape(4, 2)
+    observations = np.arange(12.0).reshape(4, 3)
+    multiplicity = np.array([[1.0], [2.0], [3.0], [4.0]])
+    observations[1, 2] = value   # failed model evaluation
+    parameters[3, 0] = value     # non-finite parameter
+    kept, no_dropped = _finite_snapshot_rows([parameters, observations, multiplicity])
+    assert no_dropped == 2
+    np.testing.assert_array_equal(kept[0], parameters[[0, 2]])
+    np.testing.assert_array_equal(kept[1], observations[[0, 2]])
+    np.testing.assert_array_equal(kept[2], multiplicity[[0, 2]])
+
+
+@pytest.mark.unit
+def test_one_dimensional_observations_are_filtered_by_row():
+    """Preloaded training data may hold one observation per row as a 1-D array."""
+    parameters = np.zeros((3, 2))
+    observations = np.array([1.0, np.nan, 2.0])
+    kept, no_dropped = _finite_snapshot_rows([parameters, observations, np.ones((3, 1))])
+    assert no_dropped == 1
+    np.testing.assert_array_equal(kept[1], [1.0, 2.0])

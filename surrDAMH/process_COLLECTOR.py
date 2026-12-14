@@ -9,6 +9,7 @@ Created on Thu Nov  7 13:26:55 2019
 import csv
 import os
 import pickle
+import time
 import warnings
 
 import numpy as np
@@ -20,9 +21,16 @@ from surrDAMH.modules.evaluator_transfer import file_publisher_for
 from surrDAMH.modules.communication import (CommEvaluator_collector,
                                             CommSnapshot_collector,
                                             ServiceLoopThrottle,
-                                            send_initial_surrogate_availability)
+                                            send_initial_surrogate_availability,
+                                            snapshot_buffer_size)
 from surrDAMH.modules.tools import ensure_dir
 from surrDAMH.surrogates.parent import Updater
+
+# Every sampler waits for its first surrogate and none can be trained or published from the
+# snapshots received so far (none received, or every surrogate refused as non-finite): after this
+# many seconds without a new snapshot (time for snapshots still in flight to arrive) the collector
+# raises instead of waiting forever.
+FIRST_SURROGATE_GRACE_SECONDS = 5.0
 
 
 def _normalize_surrogate_test_data(conf: Configuration, surrogate_test_data):
@@ -131,6 +139,28 @@ def _evaluator_is_finite_on(evaluator, parameters: np.ndarray | None) -> bool:
     return bool(np.all(np.isfinite(predictions)))
 
 
+def _finite_snapshot_rows(snapshots: list) -> tuple[list, int]:
+    """
+    Keep the snapshot rows whose parameters and observations are all finite.
+
+    A failed model evaluation can come back as NaN or inf under a non-negative solver tag. Trained
+    on such a row, interpolating surrogates (RBF, nearest neighbours) predict non-finite values
+    near the failed point, and the out-of-sample quality metrics become non-finite. Returns the
+    ``[parameters, observations, multiplicity]`` rows to use and the number of rows dropped; the
+    input list itself when nothing is dropped.
+    """
+    parameters, observations = np.asarray(snapshots[0]), np.asarray(snapshots[1])
+    no_rows = parameters.shape[0]
+    if no_rows == 0:
+        return snapshots, 0
+    keep = (np.all(np.isfinite(parameters.reshape(no_rows, -1)), axis=1)
+            & np.all(np.isfinite(observations.reshape(no_rows, -1)), axis=1))
+    no_dropped = int(no_rows - np.count_nonzero(keep))
+    if no_dropped == 0:
+        return snapshots, 0
+    return [np.asarray(array)[keep] for array in snapshots], no_dropped
+
+
 def _check_evaluator_pickle_size(evaluator, max_buffer_size: int) -> None:
     """
     Finding 4.1/M10: ``CommEvaluator_sampler`` posts a fixed-size ``irecv(buf=max_buffer_size)``
@@ -197,8 +227,9 @@ def run_COLLECTOR(conf: Configuration, surrogate_updater: Updater, surrogate_del
     comms_snapshots: list[CommSnapshot_collector] = []  # communicators for receiving snapshots
     comms_evaluators: list[CommEvaluator_collector] = []  # communicators for sending evaluators
     sampler_ranks = conf.sampler_ranks
+    snapshot_buffer = snapshot_buffer_size(conf.no_parameters, conf.no_observations)
     for r in sampler_ranks:
-        comms_snapshots.append(CommSnapshot_collector(r))
+        comms_snapshots.append(CommSnapshot_collector(r, buffer_size=snapshot_buffer))
         comms_evaluators.append(CommEvaluator_collector(r))
 
     # indicates if the samplers will require evaluator update later:
@@ -216,6 +247,23 @@ def run_COLLECTOR(conf: Configuration, surrogate_updater: Updater, surrogate_del
     # consecutive retrainings were refused for that reason (one printed line per streak)
     last_snapshot_parameters: np.ndarray | None = None
     nonfinite_evaluator_streak = 0
+    # since when every sampler has been waiting for its first surrogate with no usable one and no
+    # new snapshot (None while that is not the case)
+    stalled_since: float | None = None
+
+    # snapshot rows with non-finite parameters or observations are not used for training or
+    # monitoring; how many were dropped (one printed line at the first, a total at the end)
+    no_nonfinite_snapshots = 0
+
+    def _drop_nonfinite_rows(snapshots: list) -> tuple[list, int]:
+        nonlocal no_nonfinite_snapshots
+        snapshots, no_dropped = _finite_snapshot_rows(snapshots)
+        if no_dropped > 0:
+            if no_nonfinite_snapshots == 0:
+                print(f"collector: dropped {no_dropped} snapshot(s) with non-finite parameters or observations; "
+                      "they are not used for surrogate training or quality monitoring", flush=True)
+            no_nonfinite_snapshots += no_dropped
+        return snapshots, no_dropped
 
     # related to received snapshots
     preloaded_snapshots = None
@@ -286,6 +334,7 @@ def run_COLLECTOR(conf: Configuration, surrogate_updater: Updater, surrogate_del
     # wait in get_evaluator() for a surrogate that can only be trained from snapshots which only
     # that very sampler can produce. Sent before the main loop and without waiting for anything
     # from the samplers, so it cannot deadlock against their own start-up messages.
+    list_new_snapshots, _ = _drop_nonfinite_rows(list_new_snapshots)
     no_snapshots_available = no_snapshots_total + int(list_new_snapshots[0].shape[0])
     can_provide_evaluator = bool(evaluator_instance is not None
                                  or no_snapshots_available >= conf.min_snapshots_initial)
@@ -319,6 +368,8 @@ def run_COLLECTOR(conf: Configuration, surrogate_updater: Updater, surrogate_del
             did_something = True
             if num_new_snapshots > conf.max_collected_snapshots_per_loop:
                 break
+        list_new_snapshots, no_dropped = _drop_nonfinite_rows(list_new_snapshots)
+        num_new_snapshots -= no_dropped
 
         # surrogate quality monitoring: evaluate new snapshots with current evaluator
         # before adding them to the training set (out-of-sample assessment)
@@ -350,7 +401,10 @@ def run_COLLECTOR(conf: Configuration, surrogate_updater: Updater, surrogate_del
             list_new_snapshots = [np.empty((0, conf.no_parameters)), np.empty((0, conf.no_observations)), np.empty((0, 1))]
         # create initial evaluator or update:
         cond_init = no_snapshots_used == 0 and no_snapshots_total >= conf.min_snapshots_initial  # initial surrogate model
-        if no_snapshots_used == 0 and not cond_init and num_new_snapshots == 0:
+        retrain_refused_first = False
+        if num_new_snapshots > 0 or evaluator_instance is not None:
+            stalled_since = None
+        if evaluator_instance is None and not cond_init and num_new_snapshots == 0:
             # 2026-09-22: a surrogate stage that starts before min_snapshots_initial snapshots exist
             # used to deadlock -- every sampler blocked in get_evaluator(), the collector waiting for
             # snapshots that only those samplers could produce. A blocked sampler announces itself
@@ -358,20 +412,44 @@ def run_COLLECTOR(conf: Configuration, surrogate_updater: Updater, surrogate_del
             active = [i for i in range(conf.no_samplers) if needs_evaluator[i]]
             blocked = [comms_evaluators[i].sampler_is_blocked() for i in active]
             if active and all(blocked):
-                if no_snapshots_total == 0:
+                if no_snapshots_used == 0 and no_snapshots_total > 0:
+                    print(f"collector: every sampler is waiting for the first surrogate but only {no_snapshots_total} "
+                          f"snapshots exist (< min_snapshots_initial={conf.min_snapshots_initial}); training the "
+                          "initial surrogate on them now instead of deadlocking -- lower min_snapshots_initial or "
+                          "lengthen the preceding stage to avoid this", flush=True)
+                    cond_init = True
+                elif no_snapshots_used > 0 and no_snapshots_total > no_snapshots_used:
+                    # every surrogate trained so far was refused as non-finite (below) and the samplers
+                    # can send no more snapshots: retrain now with the ones that arrived since, even if
+                    # fewer than min_snapshots_to_update
+                    retrain_refused_first = True
+                elif stalled_since is None:
+                    # a sampler's short "waiting" message can overtake its own larger snapshot messages,
+                    # so give snapshots still in flight time to arrive before giving up
+                    stalled_since = time.monotonic()
+                elif time.monotonic() - stalled_since <= FIRST_SURROGATE_GRACE_SECONDS:
+                    pass
+                elif no_snapshots_total == 0:
+                    dropped = (f" ({no_nonfinite_snapshots} non-finite snapshot(s) were dropped)"
+                               if no_nonfinite_snapshots > 0 else "")
                     raise RuntimeError(
-                        "every sampler is waiting for a surrogate but no snapshot has ever been collected, so "
-                        "none can be trained: the stage that needs the surrogate must be preceded by a stage "
+                        f"every sampler is waiting for a surrogate but no usable snapshot has been collected{dropped}, "
+                        "so none can be trained: the stage that needs the surrogate must be preceded by a stage "
                         "with send_snapshots_to_collector=True, or pass surrogate_initial_training_data / "
                         "surrogate_restart to Problem.run_sampling")
-                print(f"collector: every sampler is waiting for the first surrogate but only {no_snapshots_total} "
-                      f"snapshots exist (< min_snapshots_initial={conf.min_snapshots_initial}); training the initial "
-                      "surrogate on them now instead of deadlocking -- lower min_snapshots_initial or lengthen the "
-                      "preceding stage to avoid this", flush=True)
-                cond_init = True
+                else:
+                    raise RuntimeError(
+                        "every sampler is waiting for its first surrogate, but every surrogate trained so far "
+                        f"(the last one on {no_snapshots_total} snapshots) predicted non-finite values on the "
+                        "newest snapshots and was not published, and no new snapshot can arrive: check the "
+                        "surrogate settings and whether the model returns NaN/inf observations with a "
+                        "non-negative solver tag (return a negative tag for a failed evaluation)")
+            else:
+                stalled_since = None
         new_snapshots = no_snapshots_total - no_snapshots_used
         cond_update = (no_snapshots_used > 0 and new_snapshots >= conf.min_snapshots_to_update
                        and surrogate_updater.needs_retraining(new_snapshots))  # 2026-09-23: no identical refits
+        cond_update = cond_update or retrain_refused_first
         if (cond_init or cond_update):
             did_something = True
             surrogate_updater.train()
@@ -462,6 +540,10 @@ def run_COLLECTOR(conf: Configuration, surrogate_updater: Updater, surrogate_del
                                        else evaluator_instance)
 
         throttle.step(did_something)
+
+    if no_nonfinite_snapshots > 0:
+        print(f"collector: {no_nonfinite_snapshots} snapshot(s) in total had non-finite parameters or observations "
+              "and were not used for surrogate training or quality monitoring", flush=True)
 
     # save surrogate quality metrics to CSV:
     if len(surrogate_quality_rows) > 0:

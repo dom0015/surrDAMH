@@ -251,6 +251,7 @@ def _build_simple(spec, no_parameters: int, prior: Distribution, seed: int, carr
             sd_or_cov=mass,
             integration_time=getattr(spec, "integration_time", None),
             integration_time_jitter=getattr(spec, "integration_time_jitter", 0.0),
+            max_num_steps=getattr(spec, "max_num_steps", proposals.INTEGRATION_TIME_MAX_STEPS),
             tempered_fraction=getattr(spec, "tempered_fraction", 0.0),
             tempered_beta=getattr(spec, "tempered_beta", 1.0),
             likelihood_weight=getattr(spec, "likelihood_weight", 1.0),
@@ -287,6 +288,8 @@ def _build_simple(spec, no_parameters: int, prior: Distribution, seed: int, carr
                                "step_size_initial": step_size_initial,
                                "dual_averaging": dual_averaging,
                                "mass_change_r": mass_change}
+        if proposal.max_num_steps != proposals.INTEGRATION_TIME_MAX_STEPS:  # only a non-default cap (default manifests unchanged)
+            proposal.resolution["max_num_steps"] = proposal.max_num_steps
         if proposal.tempering_on:  # C3: only for a tempered proposal (existing manifests unchanged)
             proposal.resolution["tempered_fraction"] = proposal.tempered_fraction
             proposal.resolution["tempered_beta"] = proposal.tempered_beta

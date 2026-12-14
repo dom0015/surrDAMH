@@ -331,6 +331,7 @@ def _md5(path):
         return hashlib.md5(handle.read()).hexdigest()
 
 
+@pytest.mark.pinned
 @pytest.mark.parametrize("kind", ["rw", "pcn"])
 def test_mh_stage_outputs_are_byte_identical_to_the_code_before_s6(tmp_path, kind):
     proposal = RandomWalk() if kind == "rw" else PCN()

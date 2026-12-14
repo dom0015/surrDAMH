@@ -11,9 +11,9 @@ in-process on every sampler and the one remaining rank trains the surrogate.)
 Demonstrates ``Problem.run_sampling_auto`` (``docs/running.md#automatic-mode-2026-10-08``):
 instead of writing an explicit stage list, a budget of exact model evaluations and a mode
 ("robust"/"fast") are turned into a warm-up + DAMH-SMU chunk layout and a default neural-network
-surrogate (``surrDAMH.auto.plan_auto``). Both modes sample the exact posterior; "fast" uses a
-Hamiltonian proposal on the surrogate's gradients and may mix better on an easy problem like this
-one, at the cost of being less robust on a harder one. The resolved plan is printed once at
+surrogate (``surrDAMH.auto.plan_auto``). The proposals adapt during the counted chunks, so
+neither mode is exact in the strict sense; "fast" uses a Hamiltonian proposal on the surrogate's
+gradients and may mix better on an easy problem like this one, at the cost of being less robust on a harder one. The resolved plan is printed once at
 start-up and recorded in ``run_manifest.json``'s ``"auto"`` entry / as ``run.auto`` -- every
 number in it is a placeholder pending the validation plan of
 ``library_notes/25_robust_by_default_roadmap_2026-10-08.md`` §6.

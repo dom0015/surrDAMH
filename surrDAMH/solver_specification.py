@@ -33,8 +33,11 @@ class SolverSpec:
         solver_parameters: keyword arguments for the constructor. ``solver_id`` and
             ``output_dir`` are added by the library, do not include them.
 
-    If the solver module imports code from other directories, put them on ``PYTHONPATH``;
-    ``Configuration.paths_to_append`` does not reach spawned solver processes.
+    If the solver module imports code from other directories, list them in
+    ``Configuration.paths_to_append`` (also applied in spawned solver processes) or put them
+    on ``PYTHONPATH``. Spawned solver processes receive a plain ``SolverSpec`` with these four
+    fields, so a subclass needs no importable module there; objects of user classes inside
+    ``solver_parameters`` do (their module must be on ``PYTHONPATH``).
     """
     # Maintainer note (M18/WS5): the path is made absolute here, on the launching rank,
     # because process_SOLVER broadcasts this object to spawned children that inherit neither

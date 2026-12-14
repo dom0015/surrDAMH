@@ -544,6 +544,16 @@ class CommSnapshot_sampler:
         self.comm_world = None
 
 
+def snapshot_buffer_size(no_parameters: int, no_observations: int) -> int:
+    """
+    Receive buffer, in bytes, for one pickled snapshot ``[parameters, observations, multiplicity]``.
+
+    A float64 snapshot pickles to ``8 * (no_parameters + no_observations)`` bytes plus about 200
+    bytes of framing; 16 bytes per value (room for 128-bit dtypes) plus 64 KiB is a generous bound.
+    """
+    return 16 * (int(no_parameters) + int(no_observations)) + (1 << 16)
+
+
 class CommSnapshot_collector:
     """
     MPI communication between one sampler and collector regarding collecting snapshots,
@@ -555,8 +565,14 @@ class CommSnapshot_collector:
         likelihood (float)
     """
 
-    def __init__(self, rank_sampler: int) -> None:
+    def __init__(self, rank_sampler: int, buffer_size: int | None = None) -> None:
+        """
+        ``buffer_size``: bytes reserved for one pickled snapshot (see ``snapshot_buffer_size``).
+        ``None`` keeps mpi4py's default receive buffer (32 KiB), which truncates the snapshots
+        of models with more than about 4 000 parameters plus observations.
+        """
         self.rank_sampler = rank_sampler
+        self.buffer_size = buffer_size
         self.comm_world = MPI.COMM_WORLD
         self.sampler_terminated = False  # switch to True after receiving termination signal
         self.all_snapshots_were_received = False  # switch to True after receiving last snapshot
@@ -566,7 +582,7 @@ class CommSnapshot_collector:
         self.request_terminate = self.comm_world.Irecv(buf=self.buffer_terminate, source=self.rank_sampler, tag=TAG_TERMINATE)
         # prepare for receiving first snapshot
         self.current_idx = TAG_FIRST_SNAPSHOT
-        self.request_snapshot = self.comm_world.irecv(source=self.rank_sampler, tag=self.current_idx)
+        self.request_snapshot = self.comm_world.irecv(buf=self.buffer_size, source=self.rank_sampler, tag=self.current_idx)
 
     def snapshot_is_available(self) -> bool:
         """
@@ -613,7 +629,7 @@ class CommSnapshot_collector:
         """
         snapshot = self.request_snapshot.wait()
         self.current_idx += 1
-        self.request_snapshot = self.comm_world.irecv(source=self.rank_sampler, tag=self.current_idx)
+        self.request_snapshot = self.comm_world.irecv(buf=self.buffer_size, source=self.rank_sampler, tag=self.current_idx)
         return snapshot
 
     def terminate(self) -> None:

@@ -739,8 +739,10 @@ class Problem:
         single adaptive MH stage runs instead. ``mode="robust"``: the chunks propose with an
         adaptive ``RandomWalk()``; ``mode="fast"``: with ``Hamiltonian(integrator="dimension_robust",
         mass="covariance", integration_time=3.0)`` on the surrogate's gradients (the mass is the
-        inverse of the chains' pooled posterior covariance estimate, C1). Both modes are
-        exact. The surrogate is a ``NeuralNetworkUpdater(hidden_layer_sizes=(64, 64),
+        inverse of the chains' pooled posterior covariance estimate, C1). Neither mode is
+        exact in the strict sense: the proposal adapts during the counted chunks, so the chain is
+        not Markov (each DAMH step is exact for the surrogate installed at that moment). The
+        surrogate is a ``NeuralNetworkUpdater(hidden_layer_sizes=(64, 64),
         activation="silu", solver="adamw", seed=0)``. With an in-process ``Solver`` a held-out
         set of ``min(256, max(2 d, 0.02 budget))`` prior draws is evaluated on the collector
         rank (counted in the budget, written to ``sampling_output/surrogate_test_data.npz``).

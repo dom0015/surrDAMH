@@ -6,17 +6,25 @@ Created on Tue Oct 29 12:47:09 2019
 @author: simona
 """
 
+import os
 import sys
-import time
-import traceback
 
-import numpy as np
-from mpi4py import MPI
+# The child is started as "python process_CHILD.py", so sys.path[0] is this package
+# directory. Drop it before anything else is imported: otherwise a user module named like a
+# library module (solvers, core, stages, ...) would resolve to the library file here.
+if sys.path and sys.path[0] and os.path.realpath(sys.path[0]) == os.path.dirname(os.path.realpath(__file__)):
+    del sys.path[0]
 
-from surrDAMH.configuration import Configuration
-from surrDAMH.modules.communication import ABORT_GRACE_SECONDS
-from surrDAMH.solver_specification import SolverSpec
-from surrDAMH.solvers import check_observations_shape, get_solver_from_spec
+import time  # noqa: E402
+import traceback  # noqa: E402
+
+import numpy as np  # noqa: E402
+from mpi4py import MPI  # noqa: E402
+
+from surrDAMH.configuration import Configuration  # noqa: E402
+from surrDAMH.modules.communication import ABORT_GRACE_SECONDS  # noqa: E402
+from surrDAMH.solver_specification import SolverSpec  # noqa: E402
+from surrDAMH.solvers import check_observations_shape, get_solver_from_spec  # noqa: E402
 
 assert (len(sys.argv) == 3)
 solver_id = int(sys.argv[1])
@@ -35,9 +43,21 @@ rank = parent_comm.Get_rank()
 try:
     # new:
     tmp = None
-    [conf, solver_spec] = parent_comm.bcast(tmp, root=0)
+    try:
+        # the pool sends a plain SolverSpec and a conf without user-defined objects
+        # (process_SOLVER.child_payload), so this needs no user module unless
+        # solver_parameters itself holds instances of user classes
+        [conf, solver_spec] = parent_comm.bcast(tmp, root=0)
+    except ModuleNotFoundError as error:
+        raise ModuleNotFoundError(
+            f"spawned solver child could not unpickle the configuration and solver specification sent by the solvers "
+            f"pool: module {error.name!r} is not importable here (sys.path searched: {sys.path}). "
+            "Objects in SolverSpec.solver_parameters must come from modules on PYTHONPATH "
+            "(Configuration.paths_to_append is applied only after this step).", name=error.name) from error
     conf: Configuration
     solver_spec: SolverSpec
+    # paths_to_append arrives absolute (resolved against the solvers pool's working directory)
+    conf._append_path()
 
     """ INITIALIZATION OF THE SOLVER """
     solver_instance = get_solver_from_spec(solver_spec, solver_id, solver_output_dir)

@@ -1210,6 +1210,20 @@ earlier per-workstream layout; no entry's substance changed, only its grouping.
   runs that never hit the condition is unchanged (the check is entered only while no evaluator exists
   and `min_snapshots_initial` is not yet met). Regression test
   `tests/mpi/test_mpi_hangs.py::test_i3b_damh_stage_before_min_snapshots_initial_trains_instead_of_deadlocking`.
+- **Solvers-pool children no longer depend on the working directory being importable.** With
+  `use_solvers_pool=True` a `SolverSpec` subclass (e.g. `toy_examples` `SolverSpecExample1`) was
+  broadcast as-is, so the spawned child had to import the subclass's module to unpickle it; it
+  only worked when `PYTHONPATH` contained an empty entry (current directory), otherwise the child
+  died with `ModuleNotFoundError: No module named 'solver_examples'`. The pool now sends a plain
+  `SolverSpec` with the same four fields and a copy of `conf` without
+  `initial_samples_distribution` (unused by the child, may be a user class). The child also drops
+  the library package directory from `sys.path[0]` (a user module named `solvers`/`core`/`stages`
+  used to resolve to the library file there) and applies `Configuration.paths_to_append`, made
+  absolute against the pool's working directory (previously ignored in children). A solver module
+  whose imports still fail raises a `ModuleNotFoundError` naming the module and the searched
+  `sys.path`. No MPI message change; the solver receives the same constructor arguments.
+  Regression tests `tests/mpi/test_mpi_child_import_path.py`,
+  `tests/unit/test_child_payload.py`.
 
 ### Additions
 

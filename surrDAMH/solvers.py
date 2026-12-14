@@ -3,6 +3,7 @@
 
 import importlib.util as iu
 import os
+import sys
 from typing import Any
 
 import numpy as np
@@ -42,9 +43,9 @@ class Solver:
       fine without the pool. See ``surrDAMH.solver_specification.SolverSpec``.
     - a ready-made example from ``toy_examples/solver_examples/solver_spec_examples.py``.
 
-    If the solver module imports code from other directories, add them to ``PYTHONPATH``;
-    ``Configuration.paths_to_append`` reaches only the launching process, not spawned solver
-    processes.
+    If the solver module imports code from other directories, list them in
+    ``Configuration.paths_to_append`` (applied in the launching process and in spawned solver
+    processes) or add them to ``PYTHONPATH``.
 
     Parameters arrive in physical space (after ``prior.transform``). An instance is called
     many times with different parameters and must not keep state between calls beyond what
@@ -168,18 +169,34 @@ def get_solver_from_spec(solver_spec: SolverSpec, solver_id: int = 0, solver_out
     resolves against the *importing* process's working directory: in a spawned solver child
     that is not guaranteed to be the launching one (finding M18), which is why the
     authoritative resolution happens on the launching rank.
+
+    Raises:
+        ModuleNotFoundError: the solver module (or its constructor) imports a module that is
+            not on ``sys.path`` of this process; the message names it and lists the paths
+            searched.
     """
     module_path = os.path.abspath(solver_spec.solver_module_path)
     spec = iu.spec_from_file_location(solver_spec.solver_module_name, module_path)
     assert spec is not None
     module = iu.module_from_spec(spec=spec)
     assert spec.loader is not None
-    spec.loader.exec_module(module=module)
-    solver_init = getattr(module, solver_spec.solver_class_name)
-    constructor_parameters = solver_spec.solver_parameters.copy()
-    constructor_parameters["solver_id"] = solver_id
-    constructor_parameters["output_dir"] = solver_output_dir
-    solver_instance = solver_init(**constructor_parameters)
+    try:
+        spec.loader.exec_module(module=module)
+        solver_init = getattr(module, solver_spec.solver_class_name)
+        constructor_parameters = solver_spec.solver_parameters.copy()
+        constructor_parameters["solver_id"] = solver_id
+        constructor_parameters["output_dir"] = solver_output_dir
+        solver_instance = solver_init(**constructor_parameters)
+    except ModuleNotFoundError as error:
+        searched = "".join(f"\n    {path!r}" for path in sys.path)
+        raise ModuleNotFoundError(
+            f"solver {solver_spec.solver_class_name} from {module_path} "
+            f"(SolverSpec.solver_module_path) needs module {error.name!r}, which is not importable in "
+            f"this process (pid {os.getpid()}). sys.path searched:{searched}\n"
+            f"Fix: list the directory containing {error.name!r} in Configuration.paths_to_append "
+            "(relative paths are taken against the launching working directory; applied in the "
+            "launching process and in spawned solver processes) or put it on PYTHONPATH.",
+            name=error.name) from error
     return solver_instance
 
 

@@ -2004,3 +2004,180 @@ complete; robust pre-rejects ~70 %, fast ~20 %; posterior means differ at the Mo
     output scale, 1.7e-2 at 1e-3, 0.86 at 1e-4). The same float32 rounding is in the stored surrogate
     log-likelihood values. A float64 copy of the model for the backward pass would not remove it; forming the
     residual in float64 would (changes the values path, i.e. the chain's law at rounding level: author decision).
+
+33. **Release-readiness check (2026-11-28, HEAD `703fac1`; assessment only, nothing changed in the library).**
+    *Checked:* full test run on the committed tree (`./run_tests.sh all`: 1047 passed, 1 skipped; MPI 69 passed);
+    wheel built from `git archive HEAD` contains all 58 tracked `surrDAMH/` files; every name and keyword in the
+    Python blocks of `docs/` resolves against the package; 16 tracked examples exit 0 in a clean export
+    (`sampling_TSX.py` not run: mesh files not tracked).
+    **(a) New defect, reproduced:** pool-mode examples fail when the working directory is not on the spawned
+    child's `sys.path`: `ModuleNotFoundError: No module named 'solver_examples'` in `process_CHILD.py` (the
+    `SolverSpec` subclass is pickled by reference to a module that lives next to the driver script; the child is
+    started as `python process_CHILD.py`, so its `sys.path[0]` is the package directory). Reproduced with
+    `minimal_example.py`, `mpiexec -n 2`, exit code 9, in a copy of the example with `PYTHONPATH` without an empty
+    entry. In the development container `PYTHONPATH` ends with `:` (an empty entry = current directory), which
+    hides the failure. A user following README on a clean machine would hit it in the first example.
+    **(b) Release mechanics:** `setup.py` version `0.2.0` equals the existing tag `v0.2.0` (2024-05-28); an older
+    tag `v1.0` (2022) exists; no `surrDAMH.__version__`; no LICENSE file (setup.py says GPL 3.0); CHANGELOG has
+    only "Unreleased"; README describes the pre-refactor workflow (no `Problem`, `Stage`, `run_sampling`);
+    `PCN(reference_cov=)` is in no document; `toy_examples/out_tsx/*.py` and `toy_examples/sampling_TSX.py`
+    (obsolete) are tracked; `template_experiment.py:15` points users to the non-public `run_local`.
+    **(c) Sorting of the open items of this file for the release** (must / recommended / unimportant) was given
+    to the author in the session of 2026-11-28; the items themselves are 13, 15, 16, 19, 23, 25, 27–32 and
+    note 40 §7.1 (step adaptation in a DAMH stage that counts towards the posterior).
+    *Addendum (2026-11-28/29, six two-sided discussions on the disputed points; two agents with opposite
+    positions per point, two rounds each; reading and small scratch experiments only, nothing implemented).*
+    **(d) Child import path.** Agreed: send the child a plain `SolverSpec` (four base fields) instead of the
+    user's subclass; drop the package directory from the child's `sys.path[0]` (second hidden defect found: a
+    user module named `solvers`/`core`/`stages` resolves to the library file in the child); apply
+    `paths_to_append` (made absolute) in the child after the existing bcast; clear `ModuleNotFoundError`
+    message; docs; test. No MPI message changes. Later: solver-module directory on the child's path; parent
+    `sys.path` only as an opt-in after a cluster test.
+    **(e) Item 27(a)/(b).** Threshold of 27(a) measured by both sides (d = 80: 3 990 observations pass, 3 997
+    fail, "Message truncated"); fix = `irecv(buf=...)` as in the evaluator receive (~6 lines) plus one MPI test
+    with ~5 000 observations, fallback = pre-flight check. 27(b) does not always fail loudly: polynomial
+    raises, RBF/kd-tree silently predict NaN near the failed point, the network skips the rows; fix =
+    non-finite filter in the collector before monitoring and `add_data` (~8 lines). **New defect (observed once:
+    RBF, NaN under tag 0, 4 processes; mechanism confirmed by the other side from the code):** when the first
+    evaluator is withheld as non-finite, `no_snapshots_used` is already set, the deadlock breaker is off, the
+    samplers block in `get_evaluator()` and `time_limit` is never checked: silent hang, reachable without NaN.
+    Fix proposed: raise in the collector (~5 lines).
+    **(f) Adaptation in counted DAMH stages.** From notes 39/40 (no new runs): the bias is established only for
+    the Hamiltonian step tuned by dual averaging (BA10 0.1288 +- 0.0021 vs 0.1409; P1 sd -2 %; 4.6 and 8.9 SE;
+    not shrinking at 4x length); frozen step unbiased; adaptive pCN unbiased; adaptive random walk never
+    measured. Agreed for the tag: `describe()` warning on every counted adaptive stage with a freeze recipe;
+    fix `docs/stages.md:206-207` (says `Hamiltonian(step_size=None)` freezes; it adapts); no change to
+    random walk / pCN defaults; drawing with the averaged step only after the control experiment. Not agreed:
+    whether a counted Hamiltonian stage should freeze by default when a carried step exists (author decision).
+    **(g) Auto.** Agreed: keep the two `Problem` methods, raise an `ExperimentalWarning` at every call; both
+    modes: chunk 1 `burn_in=True`, chunks 2-4 with the carried step pinned; iteration cap per chunk; correct
+    the false "both modes are exact" statements (`docs/running.md:50-51`, `core.py:742-743`,
+    `auto_mode_example.py:14`); keep Auto out of README. Unverified: frozen random walk on the bias problems;
+    the S2 exact-step walk still adapts.
+    **(h) md5 pins.** 7 files / 13 cases hold stored hashes (2 further files compare two runs in one process and
+    are environment-independent). No pin was ever observed to differ between machines. Agreed: `pinned` marker
+    outside the default gate, `run_tests.sh` targets fixed (they pass `-m` explicitly), reference environment
+    and re-pin procedure documented; after the tag a tolerance helper (reporting the maximum deviation) for the
+    torch/sklearn files only.
+    **(i) Version.** Both sides ended at `v0.3.0` now (0.y.z fits alpha + no-compat + open API decisions;
+    `v1.0` of 2022 never had a `setup.py`), breaks as `0.4.0`, ..., first stable release `v2.0.0` skipping 1.x
+    (`1.0` == `1.0.0` under PEP 440) — unless the author states that Version2 means major version 2
+    (then `2.0.0a1`). Licence: only `setup.py` mentions it ("GPL 3.0" vs classifier "GPLv3 or later"); no
+    LICENSE file in any branch; contributors by git history: dom0015, Pavel Exner, Michal Beres.
+    **(j) Hang analysis (2026-12-09, Opus agent; private library copies, nothing applied; work directory
+    `<session scratchpad>/hang_analysis/`: `fix_a_plus_d_combined.diff`, `scripts/repro_hang.py`, `logs/`).**
+    Confirmed: reproducer (3 samplers + collector, RBF, solver NaN under tag 0 on each chain's 3rd call) hung
+    5 of 5 (exit 124 at the 120 s limit); also with +inf, with kd-tree, and with NaN in
+    `surrogate_initial_training_data`. Mechanism as in (e): first evaluator withheld
+    (`process_COLLECTOR.py:380-387`) -> breaker at `:353` off -> samplers wait in `communication.py:334`
+    (reached from `Algorithm.__init__`, before any `time_limit` check). Not via NaN for the torch network
+    (rows skipped) or the polynomial surrogate (sklearn `ValueError`, loud abort). Without NaN: reproduced once,
+    contrived (finite outputs ~1e306 overflowing the polynomial fit). **New, second failure mode (livelock):**
+    the finiteness probe covers the newest snapshot batch only, kd-tree NaN predictions are local, samplers
+    install the first evaluator unchecked -> a published evaluator that is NaN at the chain state pre-rejects
+    every proposal (observed: 1 243 194 pre-rejections, 0 exact evaluations, until the 90 s limit); ended only
+    by `time_limit`/`max_samples`. Tried fix: (a) breaker condition `evaluator_instance is None`, retrain if
+    snapshots arrived since the refused training, else `RuntimeError` after a 5 s grace (+36/-8 lines) and
+    (d) collector drops non-finite snapshot rows before monitoring and `add_data` (+15 lines); collector only,
+    no MPI message change; with (a)+(d) all NaN/inf reproducers finish, the no-NaN case ends in ~9 s with the
+    error; deterministic regression run (RBF; MH + DAMH-SMU + frozen DAMH, preloaded snapshots) 45 of 45 files
+    SHA-identical with and without the fix. Manager review: diff read, comparison summary and logs
+    spot-checked, runs not repeated. Unverified: `min_snapshots_to_update > 0` path (code reading); identity
+    for kd-tree/polynomial/network; the grace period under large in-flight snapshots; whether (d) changes the
+    saved snapshot file (rows with NaN no longer stored — output content, to be flagged). Open: probe on all
+    snapshots since the last training (closes the livelock for non-NaN causes).
+    **(k) Author's inputs 2026-12-09:** pins on a second machine / cluster test not required; Auto modes to be
+    redesigned and renamed before the tag (proposals given: names by proposal, separate adaptation switch);
+    `Version2` to receive only necessary files with some comments stripped (generated release commit proposed,
+    marker convention for removable comments; awaiting the author's examples). Licence facts: repository public,
+    GitHub reports no licence; surviving lines of P. Exner 95 (`setup.py`, `Gaussian_process.py`,
+    `requirements.txt`), of M. Beres 0; "GPL 3.0" was written into `setup.py` by P. Exner (`ae639db`).
+    **(l) Short test: frozen random walk in Auto robust (2026-12-09, Opus agent; private library copy with a
+    19-line test patch of `auto.py`, nothing applied; `<session scratchpad>/frozen_rw_test/`, tables in
+    `analysis/all_summary.md`, `analysis/chunk_stats.csv`; 64 MPI runs + 4 pilots, 0 failures, ~65 min).**
+    A = `run_sampling_auto(mode="robust")` as it is; B = chunk 1 `burn_in=True`, chunks 2-4
+    `RandomWalk(adaptive=False)` at the carried scale/shape. P1: budget 120 000, 20 paired replicates; BA10:
+    60 000, 12 replicates; 3 chains. Results (mean ± SE): P1 sd ratio of g_1 − 1: A as counted (chunks 1-4)
+    −3.9 ± 0.8 % (−5.2 SE), A chunks 2-4 −1.3 ± 0.7 %, B −0.9 ± 0.7 %; 16-direction average: −2.64 ± 0.22 %,
+    −0.57 ± 0.15 %, −0.41 ± 0.18 %; paired A(2-4) − B: g_1 −0.4 ± 1.1 %, average −0.16 ± 0.21 %. BA10 orthogonal
+    variance − 1: −0.9 ± 0.2 % (A counted), −0.2 ± 0.2 % (A 2-4), 0.0 ± 0.3 % (B). **Reading:** the bias of Auto
+    robust as reported comes from chunk 1 (g_1 sd −14.7 % in A, −15.6 % in B; second-stage acceptance 0.13 on
+    P1, i.e. a poor first surrogate), not from continued random-walk tuning; no difference between adaptive and
+    frozen walk on equal sample sets at this precision (a −2 % effect in g_1 is NOT excluded; in the average it
+    is). B is under-tuned on P1: carried covariance trace 2.3-2.8 vs 0.97 reached by A, first-stage acceptance
+    0.065-0.077 instead of 0.234; ESS of g_1 per run equal (1214 ± 66 vs 1146 ± 44). A deficit of 0.4-0.6 % in
+    the 16-direction average remains in both variants on chunks 2-4 (cause not established). **Could not check:**
+    BA10 far-mode mass — the random walk does not cross between the modes (0.33 crossings per run in chunks 2-4
+    of A, none in 10 of 12 runs), so Auto robust does not mix on this problem (far-mode mass 0.05 ± 0.03 against
+    0.1409: result poor, a mixing failure, not an adaptation bias). Side effects seen: `burn_in=True` on chunk 1
+    discounts the pooled posterior statistics to 100 states; the S2 exact-step walk still adapts in B; the plan
+    summary and `auto["proposal"]` would still print `adaptive=True`. P1 reference error not included in the SEs.
+    Consequence for the Auto redesign: discard chunk 1 (or lengthen the warm-up); freezing the random walk in
+    chunks 2-4 has no measured benefit and tunes worse; the name "robust" is not supported on BA10.
+
+34. **Long standing of chains in a frozen DAMH stage with long moves (2026-12-05; author's observation in the
+    production run; answered from the code only, nothing run, nothing changed in the library).**
+    The outer test is `log alpha = delta(y) - delta(x)`, `delta = log L - log L~` (`algorithms.py`, `run()` of
+    `Algorithm_DAMH`): a chain stands where `delta` at its state exceeds `delta` at the proposals by many nats,
+    i.e. where the proposals land in a region the surrogate overestimates relative to the current state. Long
+    Hamiltonian trajectories and long sub-chains decorrelate `delta(x)` and `delta(y)` and are attracted to
+    spurious maxima of the surrogate (note 22 §1.3). Freezing removes the only self-correction (rejected exact
+    evaluations retrain the surrogate, note 22 §1.2).
+    **[verify]** the mechanism on the production output: `delta` at the long-standing states and at the proposals
+    rejected from them (`raw_data`: `obs_*`, `obs_approx_*`; `subchain_stats`: `correction_log_ratio`). Could not
+    check here (the run is not in this repository).
+    **[decide]** which mitigation to test: (a) `exact_step_probability` with the random walk in the frozen stage
+    (escape independent of the surrogate; the prior variant practically never accepts; the walk adapts unless
+    `exact_step_scale` is set); (b) `surrogate_error_model=True` (global only; collector cost of note 43);
+    (c) a pinned short-move component in a `Mixture`, shorter `integration_time` / `subchain_length`;
+    (d) no frozen stage (`RandomisedInstallation` + exact step keeps the stage valid) or a short updating stage
+    between frozen ones; (e) `input_clip` for extrapolation outside the training box.
+    **[decide]** missing in the library: a diagnostic of holding times against `delta` in the report, a local
+    error model (note 22 P4), the defensive-mixture step (note 35), the stall guard (C4, postponed).
+    **[verify]** read from the code, not tested: a frozen stage that follows another DAMH stage keeps the
+    evaluator the chain received last (`_initialize_current_approximation`; `_install_newest_evaluator` runs only
+    when the stage fetched the chain's first evaluator), so the collector's later corrections do not reach a
+    sequence of frozen stages.
+
+35. **Mode crossing in the production problem (d = 137, two modes, poor mixing in one variable, frozen surrogate,
+    Hamiltonian with a pinned step; 2026-12-05; advice only, nothing changed in the library).**
+    (a) **Flattened component and informed directions (manager's idealised simulation, not a library run).** The
+    flattened map conserves the energy with `tau * Phi`, so the full-energy test pays `(1 - tau) * dPhi`, and every
+    direction the likelihood informs converts kinetic energy into misfit at the rate `1/tau`. Gaussian posterior,
+    `k` informed directions with posterior sd log-spaced in [0.03, 0.3] (prior sd 1), dimension-robust splitting,
+    mass 1, T = pi/2, jitter 0.5, step 0.01, 4 000 trajectories per cell; mean acceptance of the component:
+    tau 0.5: 0.86 / 0.63 / 0.47 / 0.29 / 0.14 for k = 1 / 5 / 10 / 20 / 40; tau 0.2: 0.68 / 0.28 / 0.12 / 0.019 /
+    < 0.001; tau 0.1: 0.59 / 0.13 / 0.027 / 0.0016 / ~0; tau 0.05: 0.48 / 0.058 / 0.0066 / 0.0001 / ~0. With equal
+    sd in all directions the decay is much slower (phases coincide): an artefact, not used. This is the regime
+    notes 33/34 list as untested. **[verify]** on a library run with a likelihood informing many directions before
+    the C6 placeholder `likelihood_weight=0.05` is adopted as a default.
+    (b) **Directional prior draw from the generalized pCN (checked at proposal level only).**
+    `PCN(beta=1.0, reference_cov=eps*I + (1-eps)*v v^T)`, `eps = 1e-6`, redraws the coordinate along the unit vector
+    `v` from the prior and leaves the rest (runtime class, d = 137, 4 000 proposals: mean 0.007, sd 0.990 along `v`,
+    largest change elsewhere 4.7e-3). Allowed as a `Mixture` component. **[verify]** in a stage (Mixture with a
+    Hamiltonian, DAMH, frozen surrogate) and on `bimodal_asym.py` against the flattened component.
+    (c) **[decide]** missing: a single-group (subset) move as a `Mixture` component (`Block` must cover all
+    parameters and cannot be nested); a flattened surrogate likelihood for a pCN/random-walk sub-chain (valid
+    delayed acceptance with `L~^tau`; the `(1 - tau) * dPhi` price would then fall on the exact test).
+    (d) Mass matrix: not advised for this problem (`mass="covariance"` is the plain regularised inverse of the
+    pooled covariance; note 26 §10 robust estimator not implemented; a pinned step does not transfer to a new mass).
+
+36. **Pre-release fixes implemented (2026-12-14, on `working_Kuba`, uncommitted; full suite green: 1053 passed,
+    1 skipped; MPI 80 passed; pinned 13 passed).** Scope from item 33 plus the author's request for a user-set
+    leapfrog cap and an NN + Hamiltonian example. **[read]** behaviour changes to confirm:
+    (a) child import path: the pool sends a plain `SolverSpec` and a conf copy with `initial_samples_distribution=None`
+    (extension beyond item 33(d): that field broke 3 MPI transport tests without an empty `PYTHONPATH` entry);
+    `paths_to_append` now applied in children; package dir dropped from the child's `sys.path[0]`.
+    (b) collector: non-finite snapshot rows are not used for training/monitoring (saved snapshot files unchanged;
+    thresholds `min_snapshots_initial`/`min_snapshots_to_update` now count finite rows only; `surrogate_quality.csv`
+    totals exclude dropped rows); "no snapshot ever collected" error now raised after a 5 s grace period
+    (race: the waiting message can overtake large snapshots) with new text; refused-first-surrogate retrain or
+    `RuntimeError`; snapshot `irecv(buf=16 (d+m) + 64 KiB)`. Unverified: `run_local` path has no row filter;
+    solvers pool in the reproducers; cluster.
+    (c) `Hamiltonian(max_num_steps=1000 | None | int)`: default unchanged (900 proposals bit-identical to 703fac1),
+    manifest key only when not 1000; `RuntimeWarning` once when the cap shortens a trajectory.
+    (d) `describe()` warning on every counted adaptive stage; docs/stages.md freeze recipe corrected; Auto "exact"
+    claims corrected (docs/running.md, core.py, auto_mode_example.py). Auto redesign itself still open.
+    (e) `pinned` marker (13 cases) outside the default selection; `./run_tests.sh pinned`; tests/README.md.
+    (f) `toy_examples/hamiltonian_neural_network_example.py`: MH warm-up -> DAMH Hamiltonian adaptive (burn-in)
+    -> DAMH Hamiltonian `adaptive=False` (counted), 11-12 s, + MPI smoke test. 2-D problem shows the API only.

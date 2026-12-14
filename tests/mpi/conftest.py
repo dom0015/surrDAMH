@@ -14,7 +14,7 @@ files produced in ``<output_dir>/sampling_output`` (layout: ``library_notes/00_o
 Why driver files instead of in-process MPI: the solvers pool spawns children with
 ``MPI_Comm_spawn`` and those children import the solver class from
 ``SolverSpec.solver_module_path`` with ``importlib``, i.e. from a **real module file** and
-with an **absolute path** (``paths_to_append`` does not reach spawned children, finding M18).
+with an **absolute path** (the child does not see the driver's ``sys.path``).
 ``write_solver_module()`` therefore drops a small module with the test solvers into
 ``tmp_path`` and the drivers point ``SolverSpec`` at it.
 

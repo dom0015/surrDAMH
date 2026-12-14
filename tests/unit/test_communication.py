@@ -34,7 +34,8 @@ from surrDAMH.modules.communication import (IDLE_SPIN_ITERATIONS,
                                             TAG_FIRST_SNAPSHOT,
                                             ServiceLoopThrottle,
                                             check_configuration_consistency,
-                                            check_tag_upper_bound)
+                                            check_tag_upper_bound,
+                                            snapshot_buffer_size)
 from surrDAMH.proposals import RandomWalk
 from surrDAMH.stages import Stage
 
@@ -209,3 +210,15 @@ class TestConfigurationConsistencyCheck:
         """Under plain ``python`` (and for the MPI-free ``run_local``) ``COMM_WORLD`` has size 1:
         there is nothing to compare against and no collective call must be made."""
         assert check_configuration_consistency(_conf()) is None
+
+
+@pytest.mark.parametrize("no_parameters, no_observations", [(2, 2), (80, 3997), (80, 5000), (137, 100_000)])
+def test_snapshot_buffer_holds_a_pickled_snapshot(no_parameters, no_observations):
+    """The collector's snapshot receive buffer must hold the pickled ``[parameters, observations,
+    multiplicity]`` message a sampler sends; mpi4py's default (32 KiB) truncated it from about
+    4 000 values on."""
+    import pickle
+    snapshot = [np.zeros(no_parameters), np.zeros(no_observations), 1.0]
+    message_size = len(pickle.dumps(snapshot, protocol=pickle.HIGHEST_PROTOCOL))  # as mpi4py pickles
+    assert message_size <= snapshot_buffer_size(no_parameters, no_observations)
+    assert snapshot_buffer_size(no_parameters, no_observations) >= 1 << 15

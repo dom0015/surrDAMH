@@ -441,6 +441,9 @@ class Stage:
             if spec.integration_time is not None:
                 notes.append(f"integration_time={spec.integration_time:g}: num_steps = round(T / step_size), "
                              "recomputed whenever the step adapts")
+            if spec.integration_time is not None and spec.max_num_steps != 1000:
+                notes.append("max_num_steps=" + ("None (no cap)" if spec.max_num_steps is None else f"{spec.max_num_steps}")
+                             + ": cap on the leapfrog steps derived from integration_time")
             if spec.integration_time_jitter > 0.0:  # C1b
                 notes.append(f"integration_time_jitter={spec.integration_time_jitter:g}: every trajectory uses "
                              f"T * u, u ~ Uniform({1 - spec.integration_time_jitter:g}, "
@@ -449,6 +452,15 @@ class Stage:
                 notes.append("the dual averaging continues the previous adaptive Hamiltonian stage's recursion "
                              "if the resolved mass changed by at most 20% (spectral norm), else restarts from the "
                              "carried step rescaled to the new mass")
+        if self.adaptive and not self.burn_in and not self.is_excluded:
+            pin = {_proposals.RandomWalk: "RandomWalk(scale=...)", _proposals.PCN: "PCN(beta=...)",
+                   _proposals.Hamiltonian: "Hamiltonian(step_size=...)"}.get(type(spec), "the step of each component")
+            hamiltonian = ("; for the Hamiltonian step tuned by dual averaging a bias has been measured"
+                           if isinstance(spec, _proposals.Hamiltonian) else "")
+            notes.append("WARNING: the proposal adapts during this stage, which counts towards the posterior: "
+                         f"the chain is then not Markov{hamiltonian}. To freeze it, put a burn_in=True warm-up stage "
+                         f"before this one and pin the proposal here: adaptive=False keeps the step carried from the "
+                         f"warm-up stage, or give the step explicitly, e.g. {pin}")
         extra = [f"[note] {note}" for note in notes]
         return describe_fields(self, POSTERIOR_AFFECTING_FIELDS, f"{title} (* = posterior-/acceptance-rate-affecting):", extra)
 
