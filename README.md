@@ -26,6 +26,21 @@ Alternative (an MPI implementation must already be installed; the library itself
 need FEniCSx):
 `pip install "git+https://github.com/dom0015/surrDAMH.git@v2.0.0"`
 
+GPU training of the neural-network surrogate: pass `device="cuda"` to `NeuralNetworkUpdater`;
+in Docker, also uncomment the `runArgs` line in `.devcontainer/devcontainer.json` (needs the
+NVIDIA driver and the NVIDIA Container Toolkit). Sampling itself runs on the CPU.
+
+### Quick try without Docker and MPI (one chain)
+
+```bash
+git clone https://github.com/dom0015/surrDAMH.git && cd surrDAMH
+pip install .
+cd toy_examples && python3 one_process_only.py
+```
+
+This runs one chain in one process (no MPI library needed). Several chains, the shared
+surrogate and the solvers pool need MPI (use the Docker environment above).
+
 ## Minimal usage
 
 ```python
@@ -60,7 +75,8 @@ Run them from `toy_examples/`; the launch command is in each file's header.
 - `own_solver.py`: your own `Solver` subclass evaluated inside the samplers.
 - `neural_network_surrogate.py`: neural-network surrogate instead of the polynomial one.
 - `hamiltonian_neural_network_example.py`: Hamiltonian proposal on a neural-network surrogate, with an HTML report.
-- `sampling_diffusion_grf.py`: advanced workflow (pCN warm-up, Hamiltonian DAMH, held-out test data) on a diffusion problem with a Gaussian random field; needs FEniCSx.
+- `sampling_diffusion_grf.py`: advanced workflow (pCN warm-up, Hamiltonian DAMH, held-out test data) on a diffusion problem with a Gaussian random field; needs MPI and FEniCSx (Docker).
+- `one_process_only.py`: one chain in one process without MPI (MH, then DAMH with a polynomial surrogate); run with `python3 one_process_only.py`.
 - `continue_sampling_example.py`: continuing a finished run with new stages.
 - `post_processing_with_html_report.py`: single-process sampling followed by plots and an HTML report.
 

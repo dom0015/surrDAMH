@@ -13,7 +13,7 @@ import time
 import warnings
 
 import numpy as np
-from mpi4py import MPI
+from surrDAMH.modules.mpi_import import MPI
 
 from surrDAMH.configuration import Configuration
 from surrDAMH.modules.error_model import attach_error_model

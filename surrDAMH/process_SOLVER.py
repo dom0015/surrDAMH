@@ -12,7 +12,7 @@ from collections import deque
 from typing import Any, List
 
 import numpy as np
-from mpi4py import MPI
+from surrDAMH.modules.mpi_import import MPI
 
 from surrDAMH.configuration import Configuration
 from surrDAMH.modules.communication import ServiceLoopThrottle

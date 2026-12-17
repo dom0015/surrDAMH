@@ -27,11 +27,12 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from mpi4py import MPI
+from surrDAMH.modules.mpi_import import MPI
 
 #: Pickle protocol of the version files: the one mpi4py uses for ``isend(obj=...)``, so that both
-#: modes deliver the same object.
-PICKLE_PROTOCOL: int = getattr(MPI.pickle, "PROTOCOL", pickle.HIGHEST_PROTOCOL)
+#: modes deliver the same object (``pickle.HIGHEST_PROTOCOL`` without mpi4py).
+PICKLE_PROTOCOL: int = (pickle.HIGHEST_PROTOCOL if MPI is None
+                        else getattr(MPI.pickle, "PROTOCOL", pickle.HIGHEST_PROTOCOL))
 
 #: How long a chain waits for a version file that is not visible yet before it raises. The collector
 #: renames the file into place before it sends the token, so on one node the file is always there;

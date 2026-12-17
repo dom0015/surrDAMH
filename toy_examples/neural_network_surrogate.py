@@ -47,7 +47,7 @@ no_parameters, no_observations = 2, 1
 # snapshots, no replay, fitted only by the collector's periodic train() calls):
 updater = surrDAMH.surrogates.NeuralNetworkUpdater(no_parameters=no_parameters, no_observations=no_observations,
                                                               hidden_layer_sizes=(4, ), solver="lbfgs", activation="tanh", learning_rate=1e-3,
-                                                              iterations_batch=100, loss_target=1e-6, device="cpu", verbose=False,
+                                                              iterations_batch=100, loss_target=1e-6, device="auto", verbose=False,
                                                               batch_size=None, replay_ratio=0.0, train_on_added_data=False)
 
 # sampling process stages:

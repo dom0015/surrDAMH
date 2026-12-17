@@ -15,7 +15,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import PolynomialFeatures, StandardScaler
 
 from surrDAMH.surrogates.parent import Evaluator, Updater, WeightingPolicy
-from surrDAMH.surrogates.reuse import register_updater
+from surrDAMH.surrogates.reuse import import_torch, register_updater
 
 #: Default ridge penalty (finding 3.10). Small enough that the fit stays essentially the
 #: least-squares one on well-conditioned data (see ``PolynomialSklearnUpdater.__init__``).
@@ -219,7 +219,7 @@ class PolynomialSklearnUpdater(Updater):  # initiated by COLLECTOR
         """Constructor arguments to ``checkpoint_path`` (``torch.save`` of plain values, the format
         ``SurrogateReused`` reads) and the snapshots to ``data_path``."""
         import os
-        import torch
+        torch = import_torch("Saving a surrogate checkpoint")
         os.makedirs(os.path.dirname(os.path.abspath(checkpoint_path)), exist_ok=True)
         torch.save({"format_version": 1, "surrogate_type": type(self).__name__,
                     "updater_hparams": {"no_parameters": self.no_parameters,
@@ -235,7 +235,7 @@ class PolynomialSklearnUpdater(Updater):  # initiated by COLLECTOR
         """Restore the snapshots of a ``save_state`` checkpoint; the updater is then
         ``pretrained_ready`` (the collector fits and hands out an evaluator before the first
         new snapshot arrives)."""
-        import torch
+        torch = import_torch("Reading a surrogate checkpoint")
         checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
         if checkpoint.get("surrogate_type") != type(self).__name__:
             raise ValueError(f"Checkpoint surrogate type {checkpoint.get('surrogate_type')!r} is "

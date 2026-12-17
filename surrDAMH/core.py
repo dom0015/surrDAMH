@@ -12,7 +12,7 @@ import numpy.typing as npt
 import numpy as np
 import matplotlib.pyplot as plt
 
-from mpi4py import MPI
+from surrDAMH.modules.mpi_import import MPI, require_mpi
 
 import surrDAMH.process_COLLECTOR
 import surrDAMH.process_SAMPLER
@@ -482,6 +482,7 @@ class Problem:
         # surrogate_updater.get_initial_snapshots() and then to the snapshots restored by
         # surrogate_restart (see _collector_role). A TestData instance gets its posterior
         # weights computed on the collector if missing.
+        require_mpi("Problem.run_sampling")
         self._prepare_conf(conf)
         check_stage_list(stages)  # fail here, with a hint, not deep inside a role
         # solver hand-over rule (2026-09-22): the message names what to change
@@ -775,6 +776,7 @@ class Problem:
                 ``mode="fast"`` without a gradient surrogate; lineage fields set; everything
                 :meth:`run_sampling` raises.
         """
+        require_mpi("Problem.run_sampling_auto")
         plan = plan_auto(self, conf, budget=budget, time_limit=time_limit, mode=mode, local=False,
                          surrogate_updater=surrogate_updater, surrogate_test_data=surrogate_test_data)
         conf._set_by_auto(**plan.conf_settings)
@@ -988,6 +990,7 @@ class SamplingRun:
             FileNotFoundError: no run manifest in this run's directory; ``chains="continue"``
                 and no ``last_sample/``.
         """
+        require_mpi("SamplingRun.continue_sampling")
         target, surrogate_updater, surrogate_evaluator, keywords = self._prepare_continuation(
             conf, stages, chains, problem, surrogate_updater, surrogate_evaluator, local=False)
         if surrogate_test_data is None:
@@ -1230,12 +1233,13 @@ class SamplingRun:
             grid_interp=grid_interp, obs_grid=obs_grid, no_sensors=no_sensors, cmap=cmap,
             chains_to_disp=chains_to_disp, field_statistics_max_samples=field_statistics_max_samples,
             include_previous=include_previous, selection=selection)
-        comm_world = MPI.COMM_WORLD
-        if self.runner != "mpi" or comm_world.Get_size() == 1:
-            # no other rank is waiting in a barrier (local run, or a single process such as a
-            # report re-run from `SamplingRun.load(...)`): a failure -- e.g. an invalid
-            # selection.json -- is an ordinary exception, not a job-wide abort (2026-10-09)
+        if MPI is None or self.runner != "mpi" or MPI.COMM_WORLD.Get_size() == 1:
+            # no other rank is waiting in a barrier (local run, a single process such as a
+            # report re-run from `SamplingRun.load(...)`, or no MPI at all): a failure -- e.g. an
+            # invalid selection.json -- is an ordinary exception, not a job-wide abort (2026-10-09)
             return self._write_report_rank0(**report_kwargs)
+
+        comm_world = MPI.COMM_WORLD
 
         if comm_world.Get_rank() != 0:
             comm_world.Barrier()

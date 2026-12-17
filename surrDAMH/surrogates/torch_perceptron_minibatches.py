@@ -15,6 +15,26 @@ from surrDAMH.modules.torch_threads import apply_desired_torch_threads_lazy
 from surrDAMH.surrogates.parent import Evaluator, Updater, WeightingPolicy
 from surrDAMH.surrogates.reuse import register_updater
 
+def resolve_device(device: str) -> str:
+    """The torch device for ``NeuralNetworkUpdater(device=...)``: ``"auto"`` -> ``"cuda"`` if a GPU is
+    available, else ``"cpu"``; ``"gpu"`` -> ``"cuda"``; ``"cuda"``/``"cuda:N"`` need a GPU."""
+    if not isinstance(device, str):
+        raise ValueError(f"device must be 'cpu', 'cuda', 'gpu', 'cuda:N' or 'auto', got {device!r}")
+    name = device.lower()
+    if name == "auto":
+        return "cuda" if torch.cuda.is_available() else "cpu"
+    if name == "cpu":
+        return "cpu"
+    if name == "gpu":
+        name = "cuda"
+    if name == "cuda" or (name.startswith("cuda:") and name[5:].isdigit()):
+        if not torch.cuda.is_available():
+            raise RuntimeError(f"device={device!r} needs a GPU, but PyTorch sees none (torch.cuda.is_available() "
+                               "is False); use device='auto' or 'cpu', or a PyTorch build with CUDA")
+        return name
+    raise ValueError(f"device must be 'cpu', 'cuda', 'gpu', 'cuda:N' or 'auto', got {device!r}")
+
+
 OutputNormalization = Literal["identity", "likelihood", "manual"]
 OUTPUT_NORMALIZATIONS: tuple[str, ...] = ("identity", "likelihood", "manual")
 
@@ -104,9 +124,8 @@ class PyTorchNNEvaluator(Evaluator):
     def __init__(self, no_parameters, no_observations, model,
                  output_mean: npt.NDArray, output_scale: npt.NDArray,
                  use_gradients: bool = True):
-        # Configuration.torch_threads (WS4/2026-09-18): torch is already imported by this point
-        # (this module imports it at the top), so this is always the direct
-        # torch.set_num_threads path of apply_torch_threads(), not the env-var fallback.
+        # Configuration.torch_threads (WS4/2026-09-18): torch is imported by this point (this
+        # module imports it at the top), so the count recorded by apply_torch_threads() applies.
         apply_desired_torch_threads_lazy()
         super().__init__(no_parameters, no_observations)
         self.model = self.clone_model_to_cpu(model)
@@ -380,7 +399,9 @@ class NeuralNetworkUpdater(Updater):
         output_mean: per-observation centre for ``"manual"``, shape ``(no_observations,)``.
         output_scale: per-observation scale for ``"manual"``, shape ``(no_observations,)``.
 
-        device: ``"cpu"`` or ``"cuda"``.
+        device: where the network is trained: ``"cpu"`` (default), ``"cuda"`` or ``"gpu"`` (the GPU;
+            ``"cuda:N"`` picks GPU number N; an error if none is available) or ``"auto"`` (the GPU if
+            available, else the CPU). The evaluators sent to the samplers always run on the CPU.
         verbose: print fit diagnostics.
 
     Raises:
@@ -418,7 +439,7 @@ class NeuralNetworkUpdater(Updater):
         output_mean: np.ndarray | None = None,
         output_scale: np.ndarray | None = None,
         # --- runtime ---
-        device: Literal["cpu", "cuda"] = "cpu",
+        device: Literal["cpu", "cuda", "gpu", "auto"] | str = "cpu",
         verbose: bool = False,
     ) -> None:
         """See the class docstring for every argument (grouped: size, model, training, data, runtime)."""
@@ -432,7 +453,8 @@ class NeuralNetworkUpdater(Updater):
         self.learning_rate_init = learning_rate
         self.iterations_batch = iterations_batch
         self.loss_target = loss_target
-        self.device = device
+        self.device_requested = device
+        self.device = resolve_device(device)
         self.verbose = verbose
         self.seed = seed
         self.batch_size = batch_size
@@ -562,7 +584,7 @@ class NeuralNetworkUpdater(Updater):
             "learning_rate": self.learning_rate_init,
             "iterations_batch": self.iterations_batch,
             "loss_target": self.loss_target,
-            "device": self.device,
+            "device": self.device_requested,
             "seed": self.seed,
             "weighting": self.weighting,
             "output_normalization": self.output_normalization_provenance,

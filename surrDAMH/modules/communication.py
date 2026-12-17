@@ -9,7 +9,7 @@ from typing import Any, List, Tuple
 
 import numpy as np
 import numpy.typing as npt
-from mpi4py import MPI
+from surrDAMH.modules.mpi_import import MPI
 
 from surrDAMH.configuration import Configuration
 from surrDAMH.modules.evaluator_transfer import resolve_received_evaluator

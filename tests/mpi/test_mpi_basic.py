@@ -76,7 +76,7 @@ def test_i1_minimal_example_shape_runs_and_writes_one_file_per_sampler(mpi_works
 
 def test_i2_single_process_local_solver(mpi_workspace, run_mpi):
     """
-    I2: ``one_process_only.py`` shape - ``-n 1``, ``use_collector=False``,
+    I2: single-process MH-only shape - ``-n 1``, ``use_collector=False``,
     ``use_solvers_pool=False``: the solver runs inside the single sampler rank and no
     point-to-point MPI call is made. Expected: clean exit and exactly one sample file.
 

@@ -273,7 +273,7 @@ def _surrogate_summary(updater: Any, default: bool) -> Any:
 
 
 def _default_updater(problem: "Problem") -> "Updater":
-    from surrDAMH.surrogates.torch_perceptron_minibatches import NeuralNetworkUpdater
+    from surrDAMH.surrogates import NeuralNetworkUpdater
     return NeuralNetworkUpdater(no_parameters=problem.no_parameters, no_observations=problem.no_observations,
                                 **DEFAULT_NETWORK_HPARAMS)
 

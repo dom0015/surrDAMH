@@ -9,7 +9,7 @@ Created on Wed Oct 23 15:35:47 2019
 from typing import Any, List, cast
 
 import numpy as np
-from mpi4py import MPI
+from surrDAMH.modules.mpi_import import MPI
 
 from surrDAMH.configuration import Configuration
 from surrDAMH.distributions.parent import Distribution, rvs_with_generator

@@ -10,7 +10,6 @@ import time
 
 import numpy as np
 import numpy.typing as npt
-from mpi4py import MPI
 
 from surrDAMH.solvers import Solver
 
@@ -74,6 +73,7 @@ class Solver_linela2exp_MPI:
         self.M = M
         self.no_parameters = 2
         self.no_observations = 1
+        from mpi4py import MPI  # here, so that the other solvers of this file run without mpi4py
         self.comm = MPI.COMM_WORLD
         self.rank = self.comm.Get_rank()
         self.size = self.comm.Get_size()

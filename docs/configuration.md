@@ -153,7 +153,7 @@ rank. Valid combinations:
 A DAMH/Hamiltonian stage with `use_collector=False` and no `surrogate_evaluator=` hits a
 bare `assert commEvaluator is not None` in `process_SAMPLER.py` with no diagnostic
 message — a common trap when flipping `use_collector`/`use_solvers_pool` to `False` "for
-a quick single-process run" while keeping DAMH stages. See `toy_examples/one_process_only.py`
+a quick single-process run" while keeping DAMH stages. See `toy_examples/post_processing_with_html_report.py`
 (MH-only, both flags `False`) and `problem.run_sampling_local` (supports
-`surrogate_updater=` for in-process DAMH-SMU) for the two ways to actually run without a
+`surrogate_updater=` for in-process DAMH-SMU; `toy_examples/one_process_only.py`) for the two ways to actually run without a
 collector.

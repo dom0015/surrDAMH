@@ -14,7 +14,7 @@ from typing import Any, Literal
 
 import numpy as np
 import numpy.typing as npt
-from mpi4py import MPI
+from surrDAMH.modules.mpi_import import MPI
 
 from surrDAMH.distributions.parent import Distribution
 from surrDAMH.modules.describe import describe_fields
@@ -369,7 +369,7 @@ class Configuration:
         else:
             self._append_path()
 
-        size_world = MPI.COMM_WORLD.Get_size()
+        size_world = 1 if MPI is None else MPI.COMM_WORLD.Get_size()
 
         # ranks of samplers, collector, solvers pool:
         if self.use_collector and self.use_solvers_pool:
@@ -520,8 +520,9 @@ class Configuration:
         Returns:
             A string of about six lines, ready to ``print``.
         """
+        size_world = 1 if MPI is None else MPI.COMM_WORLD.Get_size()
         extra = [f"[MPI layout] no_samplers={self.no_samplers}, rank_collector={self.rank_collector}, "
-                 f"rank_solvers_pool={self.rank_solvers_pool}, size_world={MPI.COMM_WORLD.Get_size()}"]
+                 f"rank_solvers_pool={self.rank_solvers_pool}, size_world={size_world}"]
         if use_surrogate_gradients_requested is not None and \
                 bool(use_surrogate_gradients_requested) != bool(self.use_surrogate_gradients):
             extra.append(f"[effective] use_surrogate_gradients: requested="

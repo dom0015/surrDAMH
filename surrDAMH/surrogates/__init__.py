@@ -11,18 +11,34 @@ Pass one as ``problem.run_sampling(conf, stages, surrogate_updater=...)``::
 - ``RBFInterpolationUpdater``       -- radial basis function interpolation
 - ``KDTreeUpdater``                 -- nearest-neighbour averaging
 - ``NeuralNetworkUpdater`` -- torch MLP; the only one providing gradients
-  (needed by ``proposals.Hamiltonian``)
+  (needed by ``proposals.Hamiltonian``); imported on first access, so that the others work
+  without PyTorch installed
 
 ``Updater`` and ``Evaluator`` are the base classes to subclass for your own surrogate
 (``Updater`` trains and owns the data, ``Evaluator`` is the picklable object samplers call);
 see ``docs/writing_a_surrogate.md``.
 """
 
+from typing import TYPE_CHECKING
+
 from .nearest_kdtree import KDTreeUpdater
 from .parent import Evaluator, Updater
 from .polynomial_sklearn import PolynomialSklearnUpdater
 from .rbf_scipy import RBFInterpolationUpdater
-from .torch_perceptron_minibatches import NeuralNetworkUpdater
+from .reuse import import_torch as _import_torch
+
+if TYPE_CHECKING:
+    from .torch_perceptron_minibatches import NeuralNetworkUpdater
 
 __all__ = ["PolynomialSklearnUpdater", "RBFInterpolationUpdater", "KDTreeUpdater",
            "NeuralNetworkUpdater", "Updater", "Evaluator"]
+
+
+def __getattr__(name: str):
+    """``NeuralNetworkUpdater`` is imported on first access (it needs PyTorch)."""
+    if name == "NeuralNetworkUpdater":
+        _import_torch("NeuralNetworkUpdater")
+        from .torch_perceptron_minibatches import NeuralNetworkUpdater
+        globals()[name] = NeuralNetworkUpdater
+        return NeuralNetworkUpdater
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -12,35 +12,24 @@ defaults to *all* visible cores per process, which oversubscribes the node as so
 than one rank evaluates/trains the NN surrogate concurrently. This module makes the thread
 count explicit and independent of the launcher.
 
-Two mechanisms, chosen by whether torch is already imported when :func:`apply_torch_threads`
-runs (must never *import* torch itself, so that a run without an NN surrogate does not pay
-for it):
+Torch is imported only when a network is used (``surrDAMH.surrogates.NeuralNetworkUpdater`` is
+imported on first access), so this module never imports it either:
 
-- torch already in ``sys.modules`` -> call ``torch.set_num_threads`` directly. This is the
-  path actually taken in this codebase: ``surrDAMH/surrogates/__init__.py`` unconditionally
-  imports ``torch_perceptron_minibatches`` (hence torch) as soon as anything does
-  ``import surrDAMH`` -- so by the time ``Problem.run_sampling()``/``run_sampling_local()`` call this
-  helper, torch is *always* already loaded, on every rank, in every launch mode (measured:
-  ``import surrDAMH`` alone puts ``"torch"`` in ``sys.modules``). The env-var mechanism below
-  is therefore not required for correctness today, but is kept as documented defence in depth
-  in case that eager import is ever made lazy.
-- torch not yet imported -> best-effort ``os.environ.setdefault`` of ``OMP_NUM_THREADS``/
-  ``MKL_NUM_THREADS`` (read by torch/OpenMP at *their* import time, not touched if already
-  set by the launcher/user). This is genuinely best-effort: if the OpenMP runtime has
-  already been initialized by something else (this process's own numpy import does NOT do
-  that -- numpy's BLAS threads are configured lazily, not at import, so plain ``import
-  numpy; import surrDAMH`` does not pre-empt this), the env vars are read too late and have
-  no effect. The desired value is therefore also stashed here and re-applied the moment
-  torch actually gets imported, from ``torch_perceptron_minibatches.py``'s
+- torch already in ``sys.modules`` when :func:`apply_torch_threads` runs (the usual case with a
+  network surrogate: the script constructed the updater before the run) -> call
+  ``torch.set_num_threads`` directly.
+- torch not yet imported (a run without a network, or a rank that first meets torch when it
+  unpickles a network evaluator) -> only record the value. It is applied when torch arrives, by
+  :func:`apply_desired_torch_threads_lazy` from ``torch_perceptron_minibatches.py``'s
   ``NeuralNetworkUpdater.__init__``, ``PyTorchNNEvaluator.__init__`` and
-  ``PyTorchNNEvaluator.__setstate__`` (the latter is the unpickle hook: an evaluator sent from
-  the collector to a sampler over MPI is unpickled via ``__new__``/``__setstate__``, which
-  never calls ``__init__``).
+  ``PyTorchNNEvaluator.__setstate__`` (the unpickle hook: an evaluator sent from the collector
+  to a sampler is unpickled via ``__new__``/``__setstate__``, which never calls ``__init__``).
+  No environment variable (``OMP_NUM_THREADS`` etc.) is set, so a run that never uses torch is
+  not affected: neither the thread pools of numpy/scipy/scikit-learn nor solver subprocesses.
 """
 
 from __future__ import annotations
 
-import os
 import sys
 
 #: The last value passed to :func:`apply_torch_threads` (``None`` = leave torch's default).
@@ -57,23 +46,18 @@ def apply_torch_threads(conf) -> None:
     network and before the run manifest is built.
 
     ``conf.torch_threads is None`` leaves torch's default alone (no-op). Otherwise: if torch
-    is already imported, ``torch.set_num_threads`` is called directly; if not, this only sets
-    ``OMP_NUM_THREADS``/``MKL_NUM_THREADS`` (via ``setdefault``, never overriding a value the
-    launcher/user already set) and records the desired count for
-    :func:`apply_desired_torch_threads_lazy` to pick up once torch is actually imported. Never
-    imports torch itself.
+    is already imported, ``torch.set_num_threads`` is called directly; if not, the desired count
+    is only recorded for :func:`apply_desired_torch_threads_lazy` to pick up once torch is
+    actually imported. Never imports torch itself.
     """
     global _desired_torch_threads
     n = conf.torch_threads
     _desired_torch_threads = n
     if n is None:
         return
-    if "torch" in sys.modules:
+    if sys.modules.get("torch") is not None:
         import torch  # already imported elsewhere; this is a name lookup, not a fresh import
         torch.set_num_threads(n)
-    else:
-        os.environ.setdefault("OMP_NUM_THREADS", str(n))
-        os.environ.setdefault("MKL_NUM_THREADS", str(n))
 
 
 def apply_desired_torch_threads_lazy() -> None:
@@ -95,8 +79,8 @@ def apply_desired_torch_threads_lazy() -> None:
     same process left behind (``None`` in a fresh process -- the common case, one run per
     process/``mpiexec`` launch). For a concrete (non-``None``) ``torch_threads`` this is only
     transient: the current run's own :func:`apply_torch_threads` call runs moments later and
-    (torch always being already imported in this codebase, see the module docstring) directly
-    overwrites it, so the final count is always correct for the current run. For
+    (torch having been imported by that constructor) directly overwrites it, so the final count
+    is always correct for the current run. For
     ``torch_threads=None`` there is no such later correction (``None`` means "touch nothing"),
     so a *second* sampling run in the same process that opts out with ``torch_threads=None``
     can still end up with the thread count a stale earlier run's value forced on the freshly

@@ -21,10 +21,10 @@ unbounded prior; see [`concepts.md`](concepts.md#bounded-prior-prior_bound-2026-
 
 Both return a `SamplingRun` (`.problem`, `.conf`, `.stages`, `.output_dir`, `.write_report(...)`).
 See `toy_examples/minimal_example.py` for the smallest `run_sampling` script.
-`toy_examples/one_process_only.py` and `toy_examples/post_processing_with_html_report.py` also
-call `run_sampling`, just under a single rank (`use_collector=False`, `use_solvers_pool=False`,
-one process); see "Single process / no MPI at all" below for the no-MPI-at-all alternative,
-`run_sampling_local`.
+`toy_examples/post_processing_with_html_report.py` also calls `run_sampling`, just under a
+single rank (`use_collector=False`, `use_solvers_pool=False`, one process);
+`toy_examples/one_process_only.py` uses the no-MPI-at-all alternative, `run_sampling_local`
+(see "Single process / no MPI at all" below).
 
 ## Automatic mode (2026-10-08)
 
@@ -200,12 +200,13 @@ under mpi4py with a single rank:
 mpiexec -n 1 python3 -m mpi4py my_experiment.py
 ```
 
-(`toy_examples/one_process_only.py` is exactly this.) DAMH stages need either a
+(`toy_examples/post_processing_with_html_report.py` runs this way.) DAMH stages need either a
 collector rank to retrain the surrogate, or a pre-trained fixed `surrogate_evaluator=`
 — neither of which a single sampler process without a collector can provide (see
 `docs/configuration.md`).
 
-For no MPI dependency at all, use
+For no MPI dependency at all (no mpiexec and no MPI library; mpi4py may be missing, or
+installed without an MPI library), use
 `problem.run_sampling_local(conf, stages, surrogate_updater=None, surrogate_evaluator=None)`:
 one chain, in one Python process, reproducing rank 0 of an equivalent MPI run (same seed
 formula). It supports `surrogate_updater=` for in-process DAMH-SMU (`LocalSurrogateManager`
@@ -414,13 +415,13 @@ does not constrain OpenMP itself (Slurm `srun`, OpenMPI, `python -m mpi4py` with
 collector-only process use all cores for training); set it to a larger integer to give the
 collector more threads while still capping the samplers by using a value larger than 1 (the
 same value applies on every rank — there is currently no per-role override). The *effective*
-count is recorded in `run_manifest.json` as `environment.torch_num_threads`; the
-*requested* `Configuration` value is `configuration.torch_threads`. Performance-only: does
-not affect the posterior, acceptance rate or surrogate accuracy. See
-`surrDAMH/modules/torch_threads.py` for the two mechanisms used (direct
-`torch.set_num_threads` if torch is already imported — always the case in this codebase,
-since `import surrDAMH` itself imports torch — vs. `OMP_NUM_THREADS`/`MKL_NUM_THREADS`
-env vars as a fallback for a torch import that has not happened yet).
+count is recorded in `run_manifest.json` as `environment.torch_num_threads` (`null` on a
+rank that has not imported torch when the manifest is written, e.g. a run without a network
+surrogate); the *requested* `Configuration` value is `configuration.torch_threads`.
+Performance-only: does not affect the posterior, acceptance rate or surrogate accuracy.
+`import surrDAMH` does not import torch (`NeuralNetworkUpdater` is imported on first
+access); see `surrDAMH/modules/torch_threads.py` for how the count reaches torch when it is
+imported later (no environment variables are set).
 
 ## Evaluator hand-over through a file
 

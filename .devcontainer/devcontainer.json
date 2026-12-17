@@ -1,5 +1,6 @@
 {
     "name": "MPI4PY env",
+    // "runArgs": ["--gpus", "all"],   // uncomment for GPU (needs NVIDIA driver + NVIDIA Container Toolkit)
     "customizations": {
         "vscode": {
             "extensions": [

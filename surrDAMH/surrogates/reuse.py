@@ -1,10 +1,14 @@
+import importlib
 import os
 from typing import TypeVar
-import torch
 
 from surrDAMH.surrogates.parent import Updater
 
 _UPDATER_REGISTRY: dict[str, type[Updater]] = {}
+
+#: Registered updaters whose module is not imported by ``surrDAMH.surrogates`` itself (it needs
+#: an optional dependency): imported on the first registry miss for that name.
+_LAZY_UPDATER_MODULES: dict[str, str] = {"NeuralNetworkUpdater": "surrDAMH.surrogates.torch_perceptron_minibatches"}
 
 #: Class names under which checkpoints of earlier versions recorded a surrogate, mapped to the
 #: current class name (2026-09-22, ``NeuralNetworkUpdaterMinibatches`` -> ``NeuralNetworkUpdater``).
@@ -25,6 +29,17 @@ def register_updater(cls: _UpdaterClass) -> _UpdaterClass:
     """
     _UPDATER_REGISTRY[cls.__name__] = cls
     return cls
+
+
+def import_torch(purpose: str):
+    """``import torch``; if PyTorch is not installed, an ImportError saying that ``purpose`` needs it."""
+    try:
+        import torch
+    except ModuleNotFoundError as error:
+        if error.name != "torch":
+            raise
+        raise ImportError(f"{purpose} needs PyTorch: pip install torch (see README)") from error
+    return torch
 
 #: File names of the two files a surrogate restart consists of, inside the state directory
 #: (``<experiment_folder>/sampling_output/``). Shared with
@@ -50,10 +65,13 @@ def SurrogateReused(experiment_folder: str, load_optimizer: bool = True, **overr
     # weights_only=True (S22): a checkpoint is data, not code -- refuse to unpickle
     # arbitrary objects out of it. Everything stored by the updaters here is tensors,
     # scalars, strings and plain containers, so nothing is lost.
+    torch = import_torch("Reading a surrogate checkpoint")
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
     surrogate_type = checkpoint.get("surrogate_type")
     if surrogate_type is not None:
         surrogate_type = LEGACY_SURROGATE_TYPE_NAMES.get(surrogate_type, surrogate_type)
+    if surrogate_type in _LAZY_UPDATER_MODULES and surrogate_type not in _UPDATER_REGISTRY:
+        importlib.import_module(_LAZY_UPDATER_MODULES[surrogate_type])
     updater_cls = _UPDATER_REGISTRY.get(surrogate_type) if surrogate_type is not None else None
     if updater_cls is None:
         raise ValueError(

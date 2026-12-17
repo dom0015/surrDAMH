@@ -19,7 +19,8 @@ likelihood = surrDAMH.distributions.Normal(mean=5.0, sd=1.0)         # observed 
 problem = surrDAMH.Problem(prior, likelihood, solver=solver)
 
 conf = surrDAMH.Configuration(output_dir="out_hamiltonian_neural_network", use_solvers_pool=False, use_collector=True)
-network = surrDAMH.surrogates.NeuralNetworkUpdater(no_parameters=2, no_observations=1, hidden_layer_sizes=(32, 32))
+network = surrDAMH.surrogates.NeuralNetworkUpdater(no_parameters=2, no_observations=1, hidden_layer_sizes=(32, 32),
+                                                   device="auto")  # trained on the GPU if available, else on the CPU
 ham = dict(integrator="dimension_robust")                            # exact prior dynamics, only the likelihood gradient is integrated numerically
 stages = [
     Stage(max_evaluations=1000, burn_in=True),                       # MH warm-up (adaptive random walk): trains the first network; not counted

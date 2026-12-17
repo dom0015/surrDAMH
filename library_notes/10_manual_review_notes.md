@@ -2194,3 +2194,60 @@ complete; robust pre-rejects ~70 %, fast ~20 %; posterior means differ at the Mo
     describe these options as experimental, without guarantees. `working_Kuba` keeps the current text.
     (b) DAMH stages with surrogate updates stay counted (default `surrogate_model_updates=True` kept in the
     examples); no change.
+    (c) TODO release: simplify `.devcontainer/` — `devcontainer.json`: name, Python/Jupyter/Pylance extensions
+    only (drop git-graph, indent-rainbow, IntelliCode, Excel/PDF viewers, R/RStudio and Codespaces comments),
+    keep the one-line `// "runArgs": ["--gpus", "all"]` GPU switch (2026-12-17); Dockerfile: pin the dolfinx
+    tag instead of `stable`, one `pip install` line, drop h5py; optionally a second `gpu/devcontainer.json`.
+    Must be built and tested by the author (no Docker runtime in the agent container).
+
+38. **Run without MPI + GPU docs (2026-12-17, on `working_Kuba`, uncommitted).** (a) `surrDAMH/modules/mpi_import.py`:
+    the one guarded `from mpi4py import MPI` (catches ImportError/RuntimeError/OSError; `MPI = None`,
+    `require_mpi(what)`); used by configuration, core, evaluator_transfer, communication, process_SAMPLER/SOLVER/
+    COLLECTOR (process_CHILD keeps its direct import). Without MPI: `size_world = 1`, `run_sampling`,
+    `run_sampling_auto`, `continue_sampling` raise a clear RuntimeError, `write_report` stays single-process,
+    `PICKLE_PROTOCOL` = `pickle.HIGHEST_PROTOCOL`. With MPI: same MPI object, PICKLE_PROTOCOL 5, outputs
+    byte-identical vs 9f6cd29 (local run, minimal_example, MH stage of typical_example, deterministic collector
+    driver in "mpi" and "file" modes). `toy_examples/one_process_only.py` now uses `run_sampling_local`
+    (MH 300 burn-in + DAMH with an in-process polynomial surrogate, ~3 s, `python3 one_process_only.py`);
+    `solver_examples.py` imports mpi4py only inside `Solver_linela2exp_MPI`. Tests `tests/unit/test_no_mpi.py`
+    (mpi4py missing, and a real missing MPI library via `MPI4PY_LIBMPI=/nonexistent/...`). Suite: 1059 passed,
+    1 skipped; MPI 80; pinned 13. Docs: README quick-try section, running.md/configuration.md references.
+    (b) **Flag (pre-existing, not caused by this change):** DAMH-SMU with a collector is not reproducible
+    run to run, even with `max_evaluations` (5 identical runs of 9f6cd29 typical_example variant -> 4 sample
+    hashes; asynchronous collector timing). Byte-identity claims for collector runs need a deterministic driver.
+    (c) GPU: `NeuralNetworkUpdater(device="cuda")` verified on the RTX 5090 (model on cuda:0; NN+HMC example
+    13.9 s with report; also works with `triton` blocked); docstring of `device`, a comment in the NN example,
+    a README sentence. Torch CPU wheel (2.11.0+cpu) has no triton/nvidia deps; CUDA torch stack here 4.5 GB.
+    (d) Proposed, not done (release `.devcontainer` cleanup, item 37(c)): one Dockerfile with
+    `ARG TORCH_INDEX` (CPU default) and pinned `torch==`, plus `.devcontainer/gpu/devcontainer.json`
+    (`--gpus all`, PyPI CUDA torch); README installation draft with variants Docker / without Docker /
+    quick try. Optional torch (`[nn]` extra) postponed to the next version.
+
+39. **Torch imported only when a network is used (2026-12-17, `working_Kuba`, uncommitted).** `setup.py` unchanged
+    (torch still required for the default install); `requirements-minimal.txt` + `pip install --no-deps -e .`
+    give a torch-free, mpi4py-free install for `toy_examples/one_process_only.py` (verified end to end in a fresh
+    venv). `surrogates/__init__.py`: `NeuralNetworkUpdater` via module `__getattr__`; `reuse.py`: `import_torch`
+    helper, lazy NN module on a registry miss; polynomial checkpoint save/load give a clear error without torch
+    (format unchanged); `auto.py` default updater via `surrDAMH.surrogates`. `torch_threads.py`: the
+    `OMP_NUM_THREADS`/`MKL_NUM_THREADS` setdefault branch removed (it would now fire in every run without a
+    network and affect other thread pools/solver subprocesses); the value is recorded and applied by the existing
+    hooks when torch is imported. With torch: all byte comparisons identical vs the pre-change tree (local NN,
+    mpiexec NN collector frozen, deterministic collector driver mpi/file, minimal_example, polynomial demo);
+    `torch.get_num_threads()` in training/evaluation identical for torch_threads default/explicit/None, local and
+    mpiexec -n 3 (MPICH only). Tests: 3 new subprocess tests in `tests/unit/test_imports.py` (replace the skipped
+    one); suite 1062 passed, MPI 80, pinned 13.
+    **Flags:** (a) manifest `environment.torch_num_threads` is `null` (was 1) in a run that never imports torch
+    (metadata only, documented in docs/running.md). (b) Untested edge: a user's own torch surrogate whose module is
+    first imported while unpickling on a sampler keeps torch's default thread count. (c) `from surrDAMH.surrogates
+    import *` without torch raises the clear ImportError (`__all__` unchanged). (d) Agent rule breach: a first
+    reference-copy attempt (`tar`) read part of `toy_examples/out_*`/`tmp_*` before being stopped; nothing listed
+    or modified, partial copy deleted.
+
+40. **`NeuralNetworkUpdater(device=...)` values (2026-12-17, author decision; uncommitted).** Default stays `"cpu"`
+    (not `"auto"`: results would depend on the machine; toy 32x32 network not faster on the GPU, 13.9 s vs 11-12 s,
+    single runs). New `resolve_device`: `"auto"` -> GPU if available else CPU; `"gpu"` = `"cuda"`; `"cuda:N"`;
+    `"gpu"/"cuda"` without a GPU -> RuntimeError; anything else -> ValueError at construction. The checkpoint
+    hparams record the requested value (so `"auto"` re-resolves on the loading machine). The three NN examples
+    (`hamiltonian_neural_network_example.py`, `neural_network_surrogate.py`, `sampling_diffusion_grf.py`) use
+    `device="auto"` -> on a GPU machine their outputs change (NN trained on the GPU). Tests
+    `tests/unit/test_nn_device.py` (17). Default suite 1079 passed after items 38-40.
