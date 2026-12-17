@@ -2,7 +2,7 @@
 
 ## The Bayesian inverse problem
 
-surrDAMH samples the posterior of
+SurrDAMH samples the posterior of
 
     f(u | y) ∝ f_noise(y − G(u)) · f_prior(u)
 

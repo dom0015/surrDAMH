@@ -2,19 +2,12 @@
 # -*- coding: utf-8 -*-
 
 """
-Reference "advanced" example.
-
-Forward model: diffusion equation with Gaussian-random-field coefficients (grf_diffusion.py,
-needs FEniCSx/dolfinx -- see docs/README.md; ``toy_example_hamilton.py`` is the same workflow
-on a trivial solver and runs anywhere).
-Observations: 2D field values at a grid of points.
-Sampling: pCN warm-up (MH), then DAMH with a Hamiltonian proposal on a minibatch-trained MLP
-surrogate; held-out test data, surrogate restart, extended HTML report with field statistics.
-
-Run with (replace 4 with required number of MPI processes):
+Hamiltonian proposal in 20 dimensions: diffusion equation with a Gaussian-random-field coefficient.
+Stages: pCN warm-up -> DAMH with a tuned Hamiltonian step (both burn-in) -> DAMH with that step fixed (counted).
+Also shows a held-out surrogate test set, surrogate restart and the extended HTML report with field statistics.
+Needs FEniCSx/dolfinx (the project's Docker container provides it). Run with:
     mpiexec -n 4 python3 -m mpi4py sampling_diffusion_grf.py
-
-(here: 3 samplers + 1 collector; the solver runs in-process on each sampler).
+(3 samplers + 1 collector; the solver runs inside the samplers).
 """
 
 from mpi4py import MPI
@@ -27,7 +20,7 @@ from surrDAMH.stages import Stage
 from surrDAMH.surrogates.torch_perceptron_minibatches import NeuralNetworkUpdater as NNUpdater
 
 # --- 1. knobs ----------------------------------------------------------------
-output_dir = "out_diffusion_grf3"
+output_dir = "out_sampling_diffusion_grf"
 SURROGATE_RESTART_MODE = "none"   # "state" = reuse a previous run's network + snapshots,
                                   # "data" = reuse its snapshots only, "none" = start cold
 SAVE_SURROGATE_STATE = True       # write the surrogate state so a later run can restart from it
@@ -110,14 +103,14 @@ if rank_world == conf.rank_collector:
     print(f"Collector - surrogate test set: {surrogate_test_data.get_size()} points.", flush=True)
 
 # --- 7. sampling stages -------------------------------------------------------------
+ham = dict(integrator="dimension_robust", integration_time=2.0)   # exact prior dynamics; trajectory length fixed while the step adapts
 list_of_stages = [
-    # pCN warm-up on the full model; produces the first snapshots for the surrogate.
-    Stage(algorithm="MH", proposal=PCN(beta=0.2), time_limit=60,
-          surrogate_model_updates=True, is_excluded=False),
-    # DAMH with a gradient-based proposal on the surrogate (surrogate keeps learning).
-    Stage(algorithm="DAMH", proposal=Hamiltonian(step_size=0.05, num_steps=100, integrator="dimension_robust"),
-          time_limit=60, subchain_length=1,
-          surrogate_model_updates=True, is_excluded=True),
+    # pCN warm-up on the full model: produces the first snapshots for the surrogate; not counted.
+    Stage(algorithm="MH", proposal=PCN(beta=0.2), time_limit=60, burn_in=True),
+    # DAMH with a Hamiltonian proposal on the surrogate; the step size is tuned online; not counted.
+    Stage(algorithm="DAMH", proposal=Hamiltonian(**ham), time_limit=90, burn_in=True),
+    # DAMH with the tuned step kept fixed: these are the samples counted towards the posterior.
+    Stage(algorithm="DAMH", proposal=Hamiltonian(adaptive=False, **ham), time_limit=120),
 ]
 
 # --- 8. run ----------------------------------------------------------------------------

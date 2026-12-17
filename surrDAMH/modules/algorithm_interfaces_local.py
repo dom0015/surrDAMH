@@ -45,6 +45,7 @@ from surrDAMH.modules.algorithm_interfaces import (
     ObservationProvider,
     SnapshotCollector,
 )
+from surrDAMH.modules.tools import finite_snapshot_rows
 from surrDAMH.solvers import Solver
 from surrDAMH.surrogates.parent import Evaluator, Updater
 
@@ -289,10 +290,15 @@ class LocalSurrogateManager(SnapshotCollector, EvaluatorProvider):
         self.no_snapshots_total = 0
         self.no_snapshots_used = 0
         self.snapshot_count_since_last_update = 0
+        # snapshot rows with non-finite parameters or observations are not used for training;
+        # how many were dropped (one printed line at the first, a total in close())
+        self.no_nonfinite_snapshots = 0
 
         self.updater.delayed_init(delayed_init_data)
 
         if initial_snapshots is not None:
+            if not getattr(self.updater, "training_data_loaded", False):
+                initial_snapshots = self._drop_nonfinite_rows(list(initial_snapshots))
             parameters, observations, multiplicity = initial_snapshots
             if len(parameters) > 0:
                 # same rule as process_COLLECTOR: an updater that restored these snapshots itself
@@ -352,10 +358,22 @@ class LocalSurrogateManager(SnapshotCollector, EvaluatorProvider):
         observations = snapshot.observations.reshape((1, -1))
         multiplicity = np.array([[snapshot.multiplicity]], dtype=float)
 
+        parameters, observations, multiplicity = self._drop_nonfinite_rows([parameters, observations, multiplicity])
+        if len(parameters) == 0:
+            return
         self.updater.add_data(parameters, observations, multiplicity)
         self.no_snapshots_total += 1
         self.snapshot_count_since_last_update += 1
         self._maybe_update_evaluator()
+
+    def _drop_nonfinite_rows(self, snapshots: list) -> list:
+        snapshots, no_dropped = finite_snapshot_rows(snapshots)
+        if no_dropped > 0:
+            if self.no_nonfinite_snapshots == 0:
+                print(f"local surrogate manager: dropped {no_dropped} snapshot(s) with non-finite parameters or "
+                      "observations; they are not used for surrogate training", flush=True)
+            self.no_nonfinite_snapshots += no_dropped
+        return snapshots
 
     def _maybe_update_evaluator(self) -> None:
         cond_init = self.no_snapshots_used == 0 and self.no_snapshots_total >= self.min_snapshots_initial
@@ -391,7 +409,11 @@ class LocalSurrogateManager(SnapshotCollector, EvaluatorProvider):
                                          np.nan if model is None else model.cov_trace))
 
     def close(self) -> None:
-        """Optional no-op lifecycle hook for future standalone runners."""
+        """Lifecycle hook: reports the total of dropped non-finite snapshots, if any."""
+        if self.no_nonfinite_snapshots > 0:
+            print(f"local surrogate manager: {self.no_nonfinite_snapshots} snapshot(s) in total had non-finite "
+                  "parameters or observations and were not used for surrogate training", flush=True)
+            self.no_nonfinite_snapshots = 0
         self._pending_evaluator = None
         self._request_pending = False
 

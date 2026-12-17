@@ -1,4 +1,4 @@
-# surrDAMH documentation
+# SurrDAMH documentation
 
 Surrogate-accelerated MCMC (delayed-acceptance Metropolis-Hastings, DAMH) for Bayesian
 inverse problems, parallelised with mpi4py. Python 3.12.

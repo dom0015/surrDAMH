@@ -2181,3 +2181,16 @@ complete; robust pre-rejects ~70 %, fast ~20 %; posterior means differ at the Mo
     (e) `pinned` marker (13 cases) outside the default selection; `./run_tests.sh pinned`; tests/README.md.
     (f) `toy_examples/hamiltonian_neural_network_example.py`: MH warm-up -> DAMH Hamiltonian adaptive (burn-in)
     -> DAMH Hamiltonian `adaptive=False` (counted), 11-12 s, + MPI smoke test. 2-D problem shows the API only.
+
+37. **Release v2.0.0 decisions (2026-12-15, author).** Tag `v2.0.0` (remote already has `v1.0` from 2022, so
+    `v0.3.0` would look older); licence GPL-3.0-or-later (`LICENSE` added, `setup.py` updated); author Simona
+    Bérešová only; README cites arXiv:2606.14743 (submitted to Optimization Methods and Software); name
+    "SurrDAMH" in headings/prose, `surrDAMH` in code; repository not renamed; Zenodo DOI later (author).
+    (a) Ergodicity, option A: in the release branch keep the code (`installation.py`, `exact_step_proposal="prior"`,
+    `polyak_averaging`, `weight_box`, `input_clip`, `prior_bound`) but remove every convergence/ergodicity promise
+    and every reference to the unpublished paper and `library_notes/` from docs and docstrings
+    (e.g. `stages.py` "uniformly ergodic (paper thm:prior-step)", "diminishing-adaptation condition",
+    `core.py`/docs/concepts.md "the ergodicity arguments rest on", docs/stages.md "Installation rules");
+    describe these options as experimental, without guarantees. `working_Kuba` keeps the current text.
+    (b) DAMH stages with surrogate updates stay counted (default `surrogate_model_updates=True` kept in the
+    examples); no change.

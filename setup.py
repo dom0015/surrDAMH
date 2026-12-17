@@ -1,6 +1,6 @@
 import setuptools
 
-__version__ = "0.2.0"
+__version__ = "2.0.0"
 
 with open("README.md", "r") as fh:
     long_description = fh.read()
@@ -9,7 +9,7 @@ with open("README.md", "r") as fh:
 setuptools.setup(
     name="surrDAMH",
     version=__version__,
-    license='GPL 3.0',
+    license='GPL-3.0-or-later',
     description='Surrogate accelerated Markov chain Monte Carlo methods for Bayesian inversion,'
                 'based on the delayed acceptance Metropolis-Hastings algorithm',
     long_description=long_description,

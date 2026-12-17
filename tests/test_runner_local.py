@@ -562,3 +562,57 @@ def test_run_local_adaptive_mh_writes_carry_over_file_consumed_by_the_next_stage
     np.testing.assert_allclose(reconstructed, cov, rtol=1e-10, atol=1e-14)
     assert summary["n_pooled"] > 0
     assert summary["mean"].shape == (2,)
+
+
+class _SometimesNaNSolver(ToySolver):
+    """ToySolver whose observation is NaN on every ``period``-th call (a failed model run)."""
+
+    def __init__(self, period=4):
+        super().__init__()
+        self.period = period
+        self.no_calls = 0
+
+    def get_observations(self):
+        self.no_calls += 1
+        if self.no_calls % self.period == 0:
+            return np.array([np.nan])
+        return super().get_observations()
+
+
+def _run_local_with_rbf(output_dir, solver):
+    from surrDAMH.surrogates.rbf_scipy import RBFInterpolationUpdater
+    conf, prior, likelihood, _ = _make_problem(output_dir)
+    conf.min_snapshots_initial = 10
+    stages = [
+        Stage(algorithm="MH", proposal=RandomWalk(scale=0.5), max_evaluations=40),
+        Stage(algorithm="DAMH", proposal=RandomWalk(scale=0.5), max_evaluations=30, subchain_length=2),
+    ]
+    updater = RBFInterpolationUpdater(2, 1)
+    run = surrDAMH.Problem(prior, likelihood, solver=solver).run_sampling_local(
+        conf, stages, surrogate_updater=updater)
+    return run, updater
+
+
+def test_run_local_drops_non_finite_snapshots_before_the_updater(tmp_path, capsys):
+    run, updater = _run_local_with_rbf(tmp_path, _SometimesNaNSolver())
+    out = capsys.readouterr().out
+
+    assert "dropped 1 snapshot(s) with non-finite parameters or observations" in out
+    assert "in total had non-finite parameters or observations" in out
+    assert isinstance(run.stage_results[-1].current, alg.Sample)
+    assert updater.par.shape[0] > 0
+    assert np.all(np.isfinite(updater.par)) and np.all(np.isfinite(updater.obs))
+    predictions = updater.get_evaluator()(np.array([[0.3, -0.7], [0.1, 0.2], [-1.0, 1.0]]))
+    assert np.all(np.isfinite(predictions))
+
+
+def test_local_surrogate_manager_drops_non_finite_initial_snapshots():
+    updater = _ConstantUpdater()
+    manager = LocalSurrogateManager(
+        updater, min_snapshots_initial=1,
+        initial_snapshots=(np.array([[0.0, 1.0], [np.nan, 1.0], [2.0, 3.0]]),
+                           np.array([[1.0], [2.0], [np.inf]]), np.ones((3, 1))))
+    assert updater.no_snapshots == 1
+    assert manager.no_snapshots_total == 1
+    manager.send_to_collector([np.array([1.0, 1.0]), np.array([np.nan]), 1])
+    assert updater.no_snapshots == 1 and manager.no_snapshots_total == 1
