@@ -67,8 +67,9 @@ the samples, after all automatic corrections (e.g. `surrogate_model_updates` res
 
 Without a collector no surrogate is trained in an MPI run. Stages that need a surrogate
 (DAMH, or a `Hamiltonian` proposal) then need a fixed, already trained surrogate passed as
-`run_sampling(..., surrogate_evaluator=...)`; a `surrogate_updater` is ignored and the run
-stops with an `AssertionError`. MH-only stages work with any `use_collector`/`use_solvers_pool`.
+`run_sampling(..., surrogate_evaluator=...)`; without it the run stops at start-up with a
+`ValueError` (a `surrogate_updater` is not trained without a collector). MH-only stages work with
+any `use_collector`/`use_solvers_pool`.
 
 To run in a single process there are two ways; both need `use_collector=False` and
 `use_solvers_pool=False`:

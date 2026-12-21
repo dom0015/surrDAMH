@@ -21,7 +21,7 @@ from surrDAMH.distributions import (FromScipy, GaussianMixture, Normal, NormalCo
                                     PriorIndependentComponents, StandardizedNormal,
                                     distribution_dimension)
 from surrDAMH.process_SOLVER import check_declared_solver_sizes
-from surrDAMH.proposals import RandomWalk
+from surrDAMH.proposals import Hamiltonian, RandomWalk
 from surrDAMH.solvers import Solver
 from surrDAMH.stages import Stage
 
@@ -294,6 +294,38 @@ def test_run_sampling_rejects_a_solver_instance_with_the_solvers_pool(tmp_path):
     problem = surrDAMH.Problem(_prior(2), Normal(mean=np.zeros(3), sd=1.0), solver=DeclaringSolver())
     with pytest.raises(ValueError, match=r"use_solvers_pool=True needs solver=SolverSpec"):
         problem.run_sampling(conf, [Stage(algorithm="MH", max_evaluations=5)])
+
+
+@pytest.mark.parametrize("stage, what", [
+    (Stage(algorithm="DAMH", max_evaluations=5), r"stage 1 \(DAMH\) needs a surrogate"),
+    (Stage(algorithm="MH", proposal=Hamiltonian(), max_evaluations=5), r"stage 1 \(Hamiltonian proposal\) needs a surrogate"),
+])
+def test_run_sampling_without_collector_names_the_missing_surrogate(tmp_path, stage, what):
+    """An MPI run without a collector trains no surrogate: a clear error at start-up, not a bare assert."""
+    conf = surrDAMH.Configuration(output_dir=str(tmp_path / "out"), use_collector=False, use_solvers_pool=False)
+    problem = surrDAMH.Problem(_prior(2), Normal(mean=np.zeros(3), sd=1.0), solver=DeclaringSolver())
+    stages = [Stage(algorithm="MH", proposal=RandomWalk(scale=0.5), max_evaluations=5), stage]
+    updater = surrDAMH.surrogates.PolynomialSklearnUpdater(no_parameters=2, no_observations=3)
+    with pytest.raises(ValueError, match=what) as error:
+        problem.run_sampling(conf, stages, surrogate_updater=updater)
+    message = str(error.value)
+    assert "The given surrogate_updater would not be used" in message
+    assert "use_collector=True" in message and "run_sampling_local" in message and "surrogate_evaluator" in message
+    with pytest.raises(ValueError, match=what) as error:
+        problem.run_sampling(conf, stages)
+    assert "The given surrogate_updater" not in str(error.value)
+    assert not (tmp_path / "out" / "sampling_output").exists()  # raised before anything ran
+
+
+def test_run_sampling_checks_the_mpi_tag_bound_in_every_run(tmp_path, monkeypatch):
+    """The start-up diagnostic of the MPI tag range is called for an ordinary run (not only in the automatic mode)."""
+    import surrDAMH.core as core
+    calls = []
+    monkeypatch.setattr(core, "check_tag_upper_bound", lambda stages: calls.append(len(stages)))
+    conf = surrDAMH.Configuration(output_dir=str(tmp_path / "out"), use_collector=False, use_solvers_pool=False)
+    problem = surrDAMH.Problem(_prior(2), Normal(mean=np.zeros(3), sd=1.0), solver=DeclaringSolver())
+    problem.run_sampling(conf, [Stage(algorithm="MH", proposal=RandomWalk(scale=0.5), max_evaluations=5)])
+    assert calls == [1]
 
 
 def test_sampling_run_load_rebuilds_a_report_only_run(tmp_path):

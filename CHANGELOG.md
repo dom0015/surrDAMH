@@ -1251,6 +1251,14 @@ earlier per-workstream layout; no entry's substance changed, only its grouping.
 - **`plot_acceptance_rates()` clipped the rotated stage names** (2026-12-21): the figure now calls
   `tight_layout()`. Test `tests/unit/test_plots_backend_and_prior.py`.
 
+- **Two start-up checks of `run_sampling`** (2026-12-22, author approved). (1) The diagnostic of the MPI tag
+  range (`check_tag_upper_bound`) was called only in the automatic mode (wrong indentation); it now runs on
+  rank 0 of every MPI run. It only warns, and only when a run could exceed `MPI_TAG_UB`. (2) A DAMH stage or a
+  `Hamiltonian` proposal with `use_collector=False` and no `surrogate_evaluator` now raises a `ValueError` at
+  start-up that names the stage and the three ways out (collector, fixed evaluator, `run_sampling_local`);
+  before, a given `surrogate_updater` was ignored silently and the sampler stopped at a bare `assert`. Runs
+  that worked before are unchanged. Tests in `tests/unit/test_problem.py`. Review item 47.
+
 ### Additions
 
 - **`subchain_stats` column `component` for `Mixture` DAMH stages (2026-10-13; `library_notes/32_*` D-32-3;

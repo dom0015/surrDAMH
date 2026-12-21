@@ -2514,3 +2514,31 @@ complete; robust pre-rejects ~70 %, fast ~20 %; posterior means differ at the Mo
     `algorithms._compute_surrogate_log_likelihood_gradient`; `"mpi_pull"` "reserved and not implemented yet";
     tests still carry history in their own comments (tests are not part of the release).
     Not cleaned: `toy_examples/solver_examples/bimodal*.py` and the other files that do not go to the release.
+
+47. **Two start-up fixes in `Problem.run_sampling` (2026-12-22, author: "yes"; item 45 (a), (b)).**
+    (a) `check_tag_upper_bound(stages)` moved out of the automatic-mode branch: called on rank 0 of every MPI
+    run (diagnostic only; here MPICH reports `MPI_TAG_UB` = 1073741823, so nothing is printed in practice).
+    (b) New `ValueError` before any MPI communication when `use_collector=False`, `surrogate_evaluator` is
+    None and a stage is DAMH or has a gradient-needing proposal; the message says that a given
+    `surrogate_updater` would not be used and names `use_collector=True`, `surrogate_evaluator=`,
+    `run_sampling_local`. Before: the updater was dropped silently and the sampler died at
+    `assert commEvaluator is not None`. Not changed: an updater given with `use_collector=False` and
+    MH-only stages is still ignored without a message. Tests:
+    `tests/unit/test_problem.py::test_run_sampling_without_collector_names_the_missing_surrogate` (2 cases)
+    and `::test_run_sampling_checks_the_mpi_tag_bound_in_every_run`; with the previous `core.py` the first
+    aborts the test process (MPI abort, exit code 1) and the second fails. `docs/configuration.md` updated.
+
+48. **Release mechanics and audit of the release preview (2026-12-22).** Author decision: the "Co-Authored-By:
+    Claude" lines may stay on `working_Kuba`; the release must not carry them. Therefore the release is ONE
+    new commit on `Version2` whose tree is the release preview (`tmp_release_preview/`, built by the scratch
+    script from HEAD), with a commit message WITHOUT the co-author line, tagged `v2.0.0`; `working_Kuba` is
+    not merged into `Version2`. Audit of the preview (92 files): AI is mentioned only in `docs/README.md`;
+    no personal paths, names or references to tests / notes. Proposed removals, waiting for the author:
+    `evaluator_transfer="mpi_pull"` (reserved, raises), one TODO comment (`modules/proposals.py`),
+    `modules/Gaussian_process.py` (unused, debug prints), five unused functions in `modules/tools.py`, about
+    15 further unreferenced functions / methods (to be decided one by one), `.vscode/settings.json`,
+    `requirements.txt` (duplicates `setup.py`), commented-out lines in `setup.py`; "Development Status :: 3 -
+    Alpha" in `setup.py`; internal names with plan codes (`_S2_FIELDS`, `S2_NOTES_COLUMNS`). Flagged as
+    sensitive: README / `setup.py` name one author while the history has commits of P. Exner (32 in
+    `surrDAMH/` since v1.0) and M. Béreš (3): acknowledgement line to consider; the run manifest records the
+    host name and git state.

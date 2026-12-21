@@ -464,8 +464,9 @@ class Problem:
 
         Raises:
             ValueError: on every rank, before any MPI communication, for sizes that disagree
-                with ``conf``, a bad stage list, or a solver that does not fit
-                ``conf.use_solvers_pool``. Any exception inside a role body is caught by
+                with ``conf``, a bad stage list, a solver that does not fit
+                ``conf.use_solvers_pool``, or a DAMH / Hamiltonian stage with ``use_collector=False``
+                and no ``surrogate_evaluator``. Any exception inside a role body is caught by
                 ``_run_role``, printed with a traceback, and turned into
                 ``MPI.COMM_WORLD.Abort(1)`` for the whole job.
         """
@@ -485,6 +486,21 @@ class Problem:
                 "processes that import and construct the solver from a file, so a ready Solver instance "
                 "cannot be used there. Either give Problem(solver=SolverSpec(...)), or set "
                 "Configuration(use_solvers_pool=False) to run the Solver instance inside every sampler process.")
+        # surrogate hand-over rule: an MPI run trains a surrogate only on the collector rank
+        if not conf.use_collector and surrogate_evaluator is None:
+            needing = [f"stage {i} ({'DAMH' if stage.algorithm == 'DAMH' else 'Hamiltonian proposal'})"
+                       for i, stage in enumerate(stages)
+                       if stage.algorithm == "DAMH" or stage.proposal_needs_gradients()]
+            if needing:
+                given = (" The given surrogate_updater would not be used: nothing trains it without a collector."
+                         if surrogate_updater is not None else "")
+                raise ValueError(
+                    f"use_collector=False, but {', '.join(needing)} need{'s' if len(needing) == 1 else ''} a "
+                    f"surrogate and no surrogate_evaluator was given.{given} Either set "
+                    "Configuration(use_collector=True), so that one rank trains the surrogate_updater, or pass a "
+                    "trained surrogate_evaluator=..., or run one chain with "
+                    "Problem.run_sampling_local(..., surrogate_updater=...), which trains the surrogate in the "
+                    "same process.")
         # Snapshotted by Configuration.__post_init__ (posterior-affecting fields, for the cross-rank
         # check), i.e. before _configure_surrogate_gradients() can flip conf.use_surrogate_gradients,
         # so the run manifest can record both the requested and the effective value:
@@ -547,6 +563,7 @@ class Problem:
             for i, stage in enumerate(stages):
                 print(stage.describe(offset + i), flush=True)
 
+        if rank_world == 0:
             # start-up diagnostic: MPI tags grow by one per full-model evaluation
             # and are never reused, while MPI_TAG_UB is only guaranteed to be >= 32767. Warns on
             # rank 0 only; never raises and never changes control flow.
