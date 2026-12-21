@@ -2598,3 +2598,9 @@ complete; robust pre-rejects ~70 %, fast ~20 %; posterior means differ at the Mo
     Reproduced here: 364 warning lines with `max_degree=5`, 0 with 3 or 2, and the sample files of all three
     stages are byte-identical between `max_degree=5` and `max_degree=3` (the model is linear). Template
     changed to `max_degree=3`.
+    **Start-up print of the local run (author: yes):** `runner_local` prints `conf.describe()`,
+    `problem.describe()` and the stage blocks only with `Configuration(debug=True)` (as `run_sampling` on
+    rank 0); the resolved stage list of an automatic run is still printed. `without_mpi.py` now prints 13
+    lines besides the progress line (before: about 45). Docs (`running.md`, `configuration.md`, `stages.md`)
+    and the docstring of `debug` updated. Tests: default 1099 passed before the new test, +2 new
+    (`test_run_sampling_local_prints_the_settings_only_in_debug_mode`), MPI 89, pinned 13.

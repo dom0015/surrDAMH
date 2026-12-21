@@ -198,9 +198,9 @@ earlier.
 
 ## Start-up log
 
-`run_sampling_local()` prints `Configuration.describe()` and one `Stage.describe(i)` block per
-stage before sampling: the effective settings. `run_sampling()` prints them on rank 0 only with
-`Configuration(debug=True)`. See
+With `Configuration(debug=True)`, `run_sampling()` (on rank 0) and `run_sampling_local()` print
+`Configuration.describe()` and one `Stage.describe(i)` block per stage before sampling: the
+effective settings. See
 [`configuration.md`](configuration.md#configurationdescribe--stagedescribe).
 
 ## Surrogate stage before enough snapshots

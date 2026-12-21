@@ -60,8 +60,8 @@ manifest's `"auto"` entry records what it changed.
 
 Both return the effective settings as `name=value` lines, with `*` on the fields that affect
 the samples, after all automatic corrections (e.g. `surrogate_model_updates` resolved,
-`use_surrogate_gradients` turned off). `run_sampling_local()` prints them at start-up;
-`run_sampling()` prints them on rank 0 when `debug=True`.
+`use_surrogate_gradients` turned off). With `debug=True`, `run_sampling()`
+(on rank 0) and `run_sampling_local()` print them at start-up.
 
 ## Runs without a collector
 

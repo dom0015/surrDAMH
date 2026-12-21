@@ -262,5 +262,5 @@ When the run reaches the stage:
 `Stage.describe(index)` returns a short text with every field's effective value (after the
 corrections made at construction), marks with `*` the fields that change the sampled
 distribution or the acceptance rate, and adds `[note]` lines, e.g. what a step left `None` will
-resolve to. `Problem.run_sampling()` and `run_sampling_local()` print it for every stage at
-start-up; see [`configuration.md`](configuration.md#configurationdescribe--stagedescribe).
+resolve to. With `Configuration(debug=True)`, `Problem.run_sampling()` and `run_sampling_local()`
+print it for every stage at start-up; see [`configuration.md`](configuration.md#configurationdescribe--stagedescribe).

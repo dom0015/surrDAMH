@@ -225,8 +225,9 @@ class Configuration:
             (the collector trains it, the samplers evaluate it). ``None`` leaves torch's own
             default (all cores per process), which oversubscribes the node once several ranks
             use the network. Default: ``1``.
-        debug: If ``True``, the collector rank prints extra diagnostics about surrogate
-            updates. No effect on the other ranks. Default: ``False``.
+        debug: If ``True``, the effective settings (``describe()`` of the configuration, the
+            problem and every stage) are printed at start-up, and the samplers and the
+            collector print extra diagnostics. Default: ``False``.
 
     Some field combinations are only checked when a run actually starts (at
     ``Problem.run_sampling()`` time, not when ``Configuration()`` is constructed) and

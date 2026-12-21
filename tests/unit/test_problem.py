@@ -328,6 +328,19 @@ def test_run_sampling_checks_the_mpi_tag_bound_in_every_run(tmp_path, monkeypatc
     assert calls == [1]
 
 
+@pytest.mark.parametrize("debug", [False, True])
+def test_run_sampling_local_prints_the_settings_only_in_debug_mode(tmp_path, capsys, debug):
+    """Like ``run_sampling`` on rank 0: ``describe()`` of the configuration, problem and stages with ``debug=True``."""
+    conf = surrDAMH.Configuration(output_dir=str(tmp_path / "out"), use_collector=False, use_solvers_pool=False,
+                                  debug=debug)
+    problem = surrDAMH.Problem(_prior(2), Normal(mean=np.zeros(3), sd=1.0), solver=DeclaringSolver())
+    problem.run_sampling_local(conf, [Stage(algorithm="MH", proposal=RandomWalk(scale=0.5), max_evaluations=5)])
+    output = capsys.readouterr().out
+    assert "Stage alg0000_MH finished" in output          # the stage summary is always printed
+    for marker in ("Configuration (*", "Problem: no_parameters=", "Stage 0 (alg0000_MH)"):
+        assert (marker in output) == debug, marker
+
+
 def test_sampling_run_load_rebuilds_a_report_only_run(tmp_path):
     conf = surrDAMH.Configuration(output_dir=str(tmp_path), use_collector=False, use_solvers_pool=False)
     problem = surrDAMH.Problem(_prior(2), Normal(mean=np.zeros(3), sd=1.0), solver=DeclaringSolver())

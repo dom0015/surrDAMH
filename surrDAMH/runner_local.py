@@ -179,12 +179,16 @@ def run_local(conf: Configuration, prior: Distribution, likelihood: Distribution
     # manifest["environment"]["torch_num_threads"] records the effective value).
     apply_torch_threads(conf)
 
-    # effective settings, once; same block as Problem.run_sampling() prints on rank 0 (debug)
-    print(conf.describe(), flush=True)
-    if problem is not None:
-        print(problem.describe(), flush=True)
-    for i, stage in enumerate(stages):
-        print(stage.describe(int(getattr(conf, "stage_index_offset", 0) or 0) + i), flush=True)
+    # effective settings, as Problem.run_sampling() prints them on rank 0: everything with
+    # Configuration(debug=True); the resolved stage list of an automatic run always
+    offset = int(getattr(conf, "stage_index_offset", 0) or 0)
+    if conf.debug:
+        print(conf.describe(), flush=True)
+        if problem is not None:
+            print(problem.describe(), flush=True)
+    if conf.debug or auto is not None:
+        for i, stage in enumerate(stages):
+            print(stage.describe(offset + i), flush=True)
 
     observation_provider = LocalSolverAdapter(solver)
 

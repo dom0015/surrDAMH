@@ -963,6 +963,11 @@ earlier per-workstream layout; no entry's substance changed, only its grouping.
   imports torch records `environment.torch_num_threads: null` in `run_manifest.json` (before: the number).
   Tests `tests/unit/test_torch_threads.py`, `tests/mpi/test_mpi_torch_threads.py`. Review item 39.
 
+- **`run_sampling_local` prints the settings only with `Configuration(debug=True)`** (2026-12-22, author
+  approved): `describe()` of the configuration, the problem and every stage used to be printed by every local
+  run (about 30 lines), while an MPI run printed it only in debug mode. The stage list of an automatic run is
+  still printed. Output only; the samples are unchanged. Test in `tests/unit/test_problem.py`. Review item 50.
+
 ### Bug fixes
 
 - **A matrix-covariance Gaussian draw ran an SVD at every proposal (2026-11-24; found by the study of
