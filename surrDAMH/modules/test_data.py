@@ -132,13 +132,6 @@ class TestData:
             np.vstack([self.observations, other.observations]),
         )  # caller must recompute posterior/weights after join
 
-    def reduce_size(self, new_size: int) -> "TestData":
-        """Truncates to the first ``new_size`` points (no-op if already smaller). Caller must recompute posterior/weights afterwards."""
-        if new_size >= self.get_size():
-            return self
-        return TestData(self.parameters[:new_size], self.surrogate_parameters[:new_size],
-                        self.observations[:new_size])  # caller must recompute posterior/weights after this
-
     def compute_log_posterior_and_weights(self, prior: Distribution, likelihood: Distribution) -> None:
         """
         Fills in ``log_posterior`` (``prior.logpdf(parameters) + likelihood.logpdf(observations)``,

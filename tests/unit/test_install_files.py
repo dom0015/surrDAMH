@@ -1,4 +1,4 @@
-"""Installation files agree with each other: setup.py, requirements-minimal.txt, .devcontainer/."""
+"""Installation files agree with each other: setup.py, requirements.txt, requirements-minimal.txt, .devcontainer/."""
 
 import ast
 import json
@@ -33,6 +33,12 @@ def test_minimal_requirements_are_setup_requirements_without_torch_and_mpi4py():
     minimal = sorted(line for line in lines if line and not line.startswith("#"))
     expected = sorted(r for r in _install_requires() if _name(r) not in ("torch", "mpi4py"))
     assert minimal == expected
+
+
+def test_requirements_txt_names_the_setup_requirements():
+    lines = [line.strip() for line in (ROOT / "requirements.txt").read_text().splitlines()]
+    listed = sorted(_name(line) for line in lines if line and not line.startswith("#"))
+    assert listed == sorted(_name(r) for r in _install_requires())
 
 
 def test_default_devcontainer_uses_gpu_when_available():

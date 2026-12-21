@@ -313,53 +313,6 @@ class SamplesStatistics(SamplesBase):
             "m_chains": int(m)
         }
 
-    def _load_snapshot_parameters_and_observations(self, no_observations: int,
-                                                   chains_to_disp: Iterable | None = None,
-                                                   stages_to_disp: Iterable | None = None):
-        if no_observations <= 0:
-            return np.empty((0, self.no_parameters)), np.empty((0, 0))
-
-        requested_chains = None if chains_to_disp is None else [int(c) for c in chains_to_disp]
-        stage_indices = self._resolve_stages(stages_to_disp)
-
-        par_blocks = []
-        obs_blocks = []
-        parameter_columns = _raw_data_parameter_columns(self.no_parameters)
-        observation_columns = _raw_data_observation_columns(np.arange(no_observations))
-
-        for stage_idx in stage_indices:
-            dirname = self._stage_data_dir(stage_idx, "raw_data")
-            if not os.path.isdir(dirname):
-                continue
-
-            files = [f for f in os.listdir(dirname) if os.path.isfile(os.path.join(dirname, f))]
-            files.sort()
-            for chain_idx in self._raw_chain_numbers(stage_idx, len(files), requested_chains):
-                if chain_idx >= len(files):
-                    continue
-                path_samples = os.path.join(dirname, files[chain_idx])
-                try:
-                    df_samples = pd.read_csv(path_samples)
-                except pd.errors.EmptyDataError:
-                    continue
-
-                mask = df_samples["state_type"].astype(str) != "prerejected"
-                if not mask.any():
-                    continue
-
-                filtered = df_samples.loc[mask]
-                par_block = _select_columns(filtered, parameter_columns)
-                obs_block = _select_columns(filtered, observation_columns)
-                if par_block.size == 0 or obs_block.size == 0:
-                    continue
-                par_blocks.append(par_block)
-                obs_blocks.append(obs_block)
-
-        if not par_blocks:
-            return np.empty((0, self.no_parameters)), np.empty((0, no_observations))
-
-        return np.vstack(par_blocks), np.vstack(obs_blocks)
-
     def find_best_fits(self, no_observations: int, observations: np.ndarray,
                        n_best: int = 10, chains_to_disp: Iterable | None = None,
                        stages_to_disp: Iterable | None = None,
@@ -638,15 +591,6 @@ class Autocorrelation:
             autocorr_function_mean[:, j] = tmp / count
 
         return autocorr_function_mean
-
-    def calculate_autocorr_time(self, c=5, tol=50, quiet=True):
-        autocorr_time = [None] * self.no_chains
-        for i in range(self.no_chains):
-            tmp = np.zeros((self.samples.no_parameters))
-            for j in range(self.samples.no_parameters):
-                tmp[j] = emcee.autocorr.integrated_time(self.samples_all_stages[i][:, j], c=c, tol=tol, quiet=quiet)
-            autocorr_time[i] = tmp
-        return autocorr_time
 
     def calculate_autocorr_time_mean(self, c: int = 5):
         autocorr_time_mean = [None] * self.samples.no_parameters

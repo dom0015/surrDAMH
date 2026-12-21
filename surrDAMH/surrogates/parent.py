@@ -444,23 +444,3 @@ def apply_output_normalization_from_likelihood(updater, likelihood) -> None:
         )
         return
     updater.set_output_normalization(*statistics)
-
-
-def closest_point_distance(par, point):
-    """
-    Calculates distances of the given point to all points in self.par
-    and returns the smallest distance.
-    """
-    distances = np.linalg.norm(par - point, axis=1)
-    closest_index = np.argmin(distances)
-    smallest_distance = distances[closest_index]
-    return smallest_distance
-
-
-def closest_point_distance_kdtree(par, kdtree, point):
-    """
-    Returns the distance to the closest point in kdtree.
-    """
-    closest_index = kdtree.query(point)[1]
-    smallest_distance = np.linalg.norm(par[closest_index] - point)
-    return smallest_distance

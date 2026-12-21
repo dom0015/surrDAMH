@@ -1237,7 +1237,6 @@ class Hamiltonian(Proposal):
     def get_log_acceptance_probability(self, log_likelihood_proposed, log_likelihood_current,
                                        log_prior_proposed, log_prior_current) -> tuple[float, float]:
         # Total Hamiltonian H(q, p) = U(q) + 0.5 * p^T M^{-1} p
-        #    return U(q) + 0.5 * p @ M_inv @ p
         likelihood_part = log_likelihood_proposed - log_likelihood_current
         prior_part = log_prior_proposed - log_prior_current
         p_part = 0.5 * (self.p_current_start @ self.M_inv @ self.p_current_start - self.p_proposed_end @ self.M_inv @ self.p_proposed_end)
@@ -1735,7 +1734,6 @@ class BlockProposal(Proposal):
 
     def choose_group(self) -> None:
         self.group_index = self._generator.choice(self.no_groups, p=self.group_probabilities)
-        # TODO: or in a deterministic way (cycling through groups)
         
     def propose_sample(self, current_sample: npt.NDArray) -> npt.NDArray:
         group = self.list_of_groups[self.group_index]

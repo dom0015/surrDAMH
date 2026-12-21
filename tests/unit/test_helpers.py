@@ -2,8 +2,7 @@
 # -*- coding: utf-8 -*-
 """
 Unit tests for helper modules (Phase 1 items 31-33 of
-``library_notes/07_testing_plan.md``): ``Gaussian_process.assemble_covariance_matrix``,
-``lhs_normal.lhs_normal``, and ``modules.test_data.TestData``.
+``library_notes/07_testing_plan.md``): ``lhs_normal.lhs_normal``, and ``modules.test_data.TestData``.
 """
 
 from __future__ import annotations
@@ -17,40 +16,11 @@ from scipy.stats import norm
 from surrDAMH.configuration import Configuration
 from surrDAMH.core import Problem
 from surrDAMH.distributions.normal import Normal
-from surrDAMH.modules.Gaussian_process import assemble_covariance_matrix
 from surrDAMH.modules.lhs_normal import lhs_normal
 from surrDAMH.modules.test_data import TestData as SurrogateTestData
 from surrDAMH.solvers import Solver
 
 pytestmark = pytest.mark.unit
-
-
-# --------------------------------------------------------------------------------------
-# Item 31: assemble_covariance_matrix with non-constant std -> symmetric and PSD.
-# WS0 group C5 applied (see the "block = diag(std) * corr * diag(std)" comment in
-# Gaussian_process.py); verified fixed on 2026-09-15.
-# --------------------------------------------------------------------------------------
-class TestAssembleCovarianceMatrix:
-    def test_non_constant_std_is_symmetric_and_psd(self):
-        block_spec = {
-            "time_grid": np.arange(6),
-            "corr_length": 2.0,
-            "std": np.array([1.0, 2.0, 3.0, 0.5, 4.0, 1.5]),  # non-constant
-        }
-        cov = assemble_covariance_matrix([block_spec])
-        assert np.allclose(cov, cov.T)
-        eigvals = np.linalg.eigvalsh(cov)
-        assert eigvals.min() > -1e-8  # PSD (up to numerical tolerance)
-
-    def test_multiple_blocks_non_constant_std_still_symmetric_and_psd(self):
-        block_a = {"time_grid": np.arange(4), "corr_length": 1.0, "std": np.array([1.0, 5.0, 2.0, 3.0])}
-        block_b = {"time_grid": np.arange(3), "corr_length": 0.5, "std": np.array([2.0, 2.0, 6.0]),
-                   "cov_type": "squared_exponential"}
-        cov = assemble_covariance_matrix([block_a, block_b])
-        assert cov.shape == (7, 7)
-        assert np.allclose(cov, cov.T)
-        eigvals = np.linalg.eigvalsh(cov)
-        assert eigvals.min() > -1e-8
 
 
 # --------------------------------------------------------------------------------------

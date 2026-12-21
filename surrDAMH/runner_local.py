@@ -93,18 +93,6 @@ class SamplingResult:
 
     stage_results: List[StageResult] = field(default_factory=list)
 
-    @property
-    def final_sample(self) -> alg.Sample | None:
-        """Last state of the chain after the last stage."""
-        if not self.stage_results:
-            return None
-        return self.stage_results[-1].current
-
-    @property
-    def by_stage_name(self) -> dict[str, StageResult]:
-        """Stage results keyed by the stage name assigned by the runner."""
-        return {result.name: result for result in self.stage_results}
-
     def __len__(self) -> int:
         return len(self.stage_results)
 

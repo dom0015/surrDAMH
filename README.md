@@ -133,6 +133,11 @@ Start at [`docs/README.md`](docs/README.md). Pages in `docs/`:
 
 Simona Bérešová, simona.beresova@ugn.cas.cz
 
+- Department of Applied Mathematics and Computational Sciences,
+  Institute of Geonics of the Czech Academy of Sciences, Ostrava, Czech Republic
+- Department of Applied Mathematics, Faculty of Electrical Engineering and Computer Science,
+  VSB – Technical University of Ostrava, Czech Republic
+
 ## Citation
 
 If you use SurrDAMH, please cite the method paper:
@@ -170,6 +175,12 @@ for Bayesian inversion*, version 2.0.0, 2026. https://github.com/dom0015/surrDAM
   url     = {https://github.com/dom0015/surrDAMH/tree/v2.0.0}
 }
 ```
+
+## Acknowledgements
+
+This work was co-funded by the European Union under Grant Agreement no. 101166718 (EURAD-2 project).
+The research was co-funded by the European Union under the project INODIN,
+no. CZ.02.01.01/00/23_020/0008487.
 
 ## License
 

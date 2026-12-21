@@ -133,28 +133,6 @@ class InMemorySnapshotSink(SnapshotCollector):
     def __len__(self) -> int:
         return len(self.snapshots)
 
-    def get_snapshot_arrays(self) -> tuple[npt.NDArray, npt.NDArray, npt.NDArray]:
-        """
-        Return stored snapshots stacked into arrays.
-
-        Returns:
-            parameters: shape ``(n_snapshots, no_parameters)``
-            observations: shape ``(n_snapshots, no_observations)``
-            multiplicity: shape ``(n_snapshots, 1)``
-        """
-        if not self.snapshots:
-            return (
-                np.empty((0, 0)),
-                np.empty((0, 0)),
-                np.empty((0, 1)),
-            )
-
-        parameters = np.vstack([snapshot.parameters for snapshot in self.snapshots])
-        observations = np.vstack([snapshot.observations for snapshot in self.snapshots])
-        multiplicity = np.array([[snapshot.multiplicity] for snapshot in self.snapshots], dtype=float)
-        return parameters, observations, multiplicity
-
-
 class LocalEvaluatorProvider(EvaluatorProvider):
     """
     Simplest local implementation of ``EvaluatorProvider``.

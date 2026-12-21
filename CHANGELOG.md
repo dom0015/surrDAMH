@@ -2189,6 +2189,19 @@ earlier per-workstream layout; no entry's substance changed, only its grouping.
   (2026-10-09, author request). Output-only; `calculate_CpUS`'s return value and `summary.csv`
   are unaffected.
 
+- **Unused code removed before v2.0.0** (2026-12-22, author approved): the reserved value
+  `Configuration.evaluator_transfer="mpi_pull"` (it only raised `NotImplementedError`),
+  `surrDAMH/modules/Gaussian_process.py`, six functions of `modules/tools.py`
+  (`generate_surrogate_test_data`, `compute_test_log_posterior`, `normalized_weights_from_log_posterior`,
+  `surrogate_restart_state_has_snapshots`, `load_surrogate_restart_state_if_available`, `evaluate_on_a_grid`),
+  and the methods / functions `InMemorySnapshotSink.get_snapshot_arrays`, `Sample.log_posterior_approx`,
+  `TestData.reduce_size`, `SamplesStatistics._load_snapshot_parameters_and_observations`,
+  `Autocorrelation.calculate_autocorr_time`, `SamplingResult.final_sample`, `SamplingResult.by_stage_name`,
+  `closest_point_distance`, `closest_point_distance_kdtree`, `NeuralNetworkUpdater.get_loss_on_data`,
+  `NeuralNetworkUpdater.save_snapshots`. Nothing in the library, the examples or the documentation used them.
+  `setup.py` was rewritten (same metadata and dependencies; it now packages only `surrDAMH`, not `tests`).
+  Review item 49.
+
 ### Documentation
 
 - **New `docs/` tree** (WS11): `concepts.md` (Bayesian setting, MH/DAMH/DAMH-SMU derivation),

@@ -124,12 +124,6 @@ class Sample:
             return None
         return self.log_likelihood + self.log_prior
 
-    @property
-    def log_posterior_approx(self) -> float | None:
-        if self.log_likelihood_approx is None or self.log_prior is None:
-            return None
-        return self.log_likelihood_approx + self.log_prior
-
     # copy method:
     def copy(self):
         if self.observations is None:
@@ -1472,5 +1466,3 @@ class Algorithm_DAMH(AlgorithmBase):  # initiated by SAMPLERs
             if (self.counter_rejected + self.counter_accepted + self.counter_audited) >= self.stage.max_evaluations:
                 break
         self._finalize_run()
-
-

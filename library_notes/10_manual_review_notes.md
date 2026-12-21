@@ -2542,3 +2542,34 @@ complete; robust pre-rejects ~70 %, fast ~20 %; posterior means differ at the Mo
     sensitive: README / `setup.py` name one author while the history has commits of P. Exner (32 in
     `surrDAMH/` since v1.0) and M. Béreš (3): acknowledgement line to consider; the run manifest records the
     host name and git state.
+
+49. **Removals after the preview audit (2026-12-22, author: "per your recommendations"; uncommitted at the time
+    of writing).** Removed on `working_Kuba`: `Configuration.evaluator_transfer="mpi_pull"` (reserved value that
+    only raised; an unknown value still raises `ValueError`), `surrDAMH/modules/Gaussian_process.py` (helper
+    that assembled a block noise covariance; used by nothing in the library, only by two tests, removed with
+    it), five unused functions of `modules/tools.py` (`generate_surrogate_test_data`,
+    `compute_test_log_posterior`, `normalized_weights_from_log_posterior`,
+    `surrogate_restart_state_has_snapshots`, `load_surrogate_restart_state_if_available`) and its now unused
+    imports, one TODO comment and one stray formula comment in `modules/proposals.py`, `requirements.txt`
+    (duplicate of `setup.py`), in `setup.py` the classifier "Development Status :: 3 - Alpha" and the
+    commented-out lines. `.vscode/settings.json` stays on `working_Kuba` and is left out only of the release
+    (preview script). `git blame -w -M -C` on the files of the release (before these removals): 20879
+    non-blank lines last changed by dom0015, 73 by P. Exner (37 `setup.py`, 36 `Gaussian_process.py`), 1 by
+    M. Béreš (`process_SOLVER.py`). Waiting for the author: twelve further unreferenced functions (list given
+    in the conversation; also `tools.evaluate_on_a_grid`, found later), acknowledgement line in README.
+    **Later the same day (author decisions):** `requirements.txt` is KEPT (restored; new test
+    `tests/unit/test_install_files.py::test_requirements_txt_names_the_setup_requirements`). `setup.py` was
+    written anew at the author's request (she wants to be the author of the file; the old skeleton was by
+    P. Exner): same name, version 2.0.0, licence, author, dependencies and `python_requires`; new summary
+    text, keywords and classifiers; **one behaviour change:** `find_packages(include=["surrDAMH",
+    "surrDAMH.*"])`, so a non-editable install no longer installs the `tests` package next to `surrDAMH`.
+    Checked by `pip install --no-deps` of a copy into a scratch venv: version 2.0.0, top level `surrDAMH`
+    only, 58 Python files (all of the package), metadata as written. Further unreferenced code removed
+    (author: "per your recommendations"): `InMemorySnapshotSink.get_snapshot_arrays`,
+    `Sample.log_posterior_approx`, `TestData.reduce_size`,
+    `SamplesStatistics._load_snapshot_parameters_and_observations`,
+    `Autocorrelation.calculate_autocorr_time`, `SamplingResult.final_sample` / `by_stage_name`,
+    `closest_point_distance` / `closest_point_distance_kdtree`, `NeuralNetworkUpdater.get_loss_on_data` /
+    `save_snapshots`, `tools.evaluate_on_a_grid`. Kept: `lognormal_to_normal`, `beta_to_normal`,
+    `PosteriorStatistics.merge`, `NeuralNetworkUpdater.initial_training`. Consequence: the unlisted,
+    not-runnable `toy_examples/sampling_TSX.py` calls the removed `updater.save_snapshots()`.

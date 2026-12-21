@@ -411,8 +411,6 @@ def test_configuration_evaluator_transfer_modes(tmp_path):
     assert conf.evaluator_transfer == "mpi" and conf.evaluator_transfer_dir is None
     conf = _conf(tmp_path, evaluator_transfer="file", evaluator_transfer_dir="/dev/shm/x")
     assert conf.evaluator_transfer == "file" and conf.evaluator_transfer_dir == "/dev/shm/x"
-    with pytest.raises(NotImplementedError, match="mpi_pull"):
-        _conf(tmp_path, evaluator_transfer="mpi_pull")
     with pytest.raises(ValueError, match='"mpi" or "file"'):
         _conf(tmp_path, evaluator_transfer="shm")
 
