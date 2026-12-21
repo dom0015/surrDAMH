@@ -2661,3 +2661,16 @@ complete; robust pre-rejects ~70 %, fast ~20 %; posterior means differ at the Mo
     `run_sampling` updated. Eight repeated runs of the example into fresh directories: all rc 0.
     **Author confirmations (2026-12-22):** the release has no tests and no `img.png`; she takes care of
     the two questions at the institute (ASEP/RIV licence field, consent with the GPL).
+
+53. **Author's test on a second PC without a GPU (2026-12-21/22, VS Code Dev Containers).** Reported by the
+    author, not run by me. (a) CPU configuration (`.devcontainer/cpu/devcontainer.json`): image builds,
+    `pip install -e .` succeeds, `torch 2.16.0+cpu`, `cuda.is_available()` False; all 9 example scripts
+    finish (the Hamiltonian one after the old output directory was removed, item 52); both notebooks work
+    in VS Code (plots shown). (b) Default configuration (`.devcontainer/devcontainer.json`,
+    `hostRequirements.gpu = "optional"`): container starts on the machine without a GPU,
+    `torch 2.16.0+cu132`, `cuda.is_available()` False, `neural_network_hamiltonian.py` finishes
+    (`device="auto"` -> CPU; counted stage 5870 accepted / 130 rejected over the two chains). Versions
+    there: numpy 2.2.6, scipy 1.16.3, pandas 3.1.2, scikit-learn 1.10.0, matplotlib 3.10.7, mpi4py 4.1.1,
+    emcee 3.1.6. README "Tested with" sentence extended accordingly. **Not reported from that PC:** the
+    Python, MPICH and dolfinx versions (same base image, so presumably the same as here), the other
+    examples and the notebooks in the default configuration, training on a GPU with PyTorch 2.16.0.

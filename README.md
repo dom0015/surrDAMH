@@ -11,8 +11,9 @@ Hamiltonian (plus block and mixture combinations).
 
 ## Installation
 
-Choose one of the three ways. Tested with Python 3.12.3, PyTorch 2.11.0 (CUDA 13.0),
-mpi4py 4.1.1, MPICH 4.3.1, FEniCSx/dolfinx 0.10.0, NumPy 2.2.6, SciPy 1.16.3, scikit-learn 1.8.0.
+Choose one of the three ways. Tested with Python 3.12.3, PyTorch 2.11.0 (on a GPU, CUDA 13.0)
+and 2.16.0 (without a GPU), mpi4py 4.1.1, MPICH 4.3.1, FEniCSx/dolfinx 0.10.0, NumPy 2.2.6,
+SciPy 1.16.3, scikit-learn 1.8.0 and 1.10.0, pandas 3.0.3 and 3.1.2.
 
 Installations 1 and 2 (default) can train the neural-network surrogate on a GPU. To use it,
 pass `device="auto"` (GPU if available, otherwise CPU) or `device="gpu"` to
