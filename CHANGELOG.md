@@ -2200,6 +2200,8 @@ earlier per-workstream layout; no entry's substance changed, only its grouping.
   `closest_point_distance`, `closest_point_distance_kdtree`, `NeuralNetworkUpdater.get_loss_on_data`,
   `NeuralNetworkUpdater.save_snapshots`. Nothing in the library, the examples or the documentation used them.
   `setup.py` was rewritten (same metadata and dependencies; it now packages only `surrDAMH`, not `tests`).
+  A minimal `pyproject.toml` (setuptools build backend) was added, so that `pip install -e .` no longer uses
+  the deprecated `setup.py develop` path (seen with pip 25.2 in the Docker image).
   Review item 49.
 
 ### Documentation

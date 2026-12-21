@@ -41,6 +41,14 @@ def test_requirements_txt_names_the_setup_requirements():
     assert listed == sorted(_name(r) for r in _install_requires())
 
 
+def test_pyproject_declares_the_setuptools_build_backend():
+    """Without it, ``pip install -e .`` takes the deprecated ``setup.py develop`` path (pip < 25.3)."""
+    import tomllib
+    build_system = tomllib.loads((ROOT / "pyproject.toml").read_text())["build-system"]
+    assert build_system["build-backend"] == "setuptools.build_meta"
+    assert any(requirement.startswith("setuptools") for requirement in build_system["requires"])
+
+
 def test_default_devcontainer_uses_gpu_when_available():
     config = _jsonc(ROOT / ".devcontainer" / "devcontainer.json")
     assert config["hostRequirements"]["gpu"] == "optional"

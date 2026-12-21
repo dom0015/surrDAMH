@@ -2573,3 +2573,20 @@ complete; robust pre-rejects ~70 %, fast ~20 %; posterior means differ at the Mo
     `save_snapshots`, `tools.evaluate_on_a_grid`. Kept: `lognormal_to_normal`, `beta_to_normal`,
     `PosteriorStatistics.merge`, `NeuralNetworkUpdater.initial_training`. Consequence: the unlisted,
     not-runnable `toy_examples/sampling_TSX.py` calls the removed `updater.save_snapshots()`.
+    **Author decision 2026-12-22:** no acknowledgement of other contributors in README (two wordings were
+    offered and declined). README has affiliations (two departments) and the funding acknowledgement
+    (EURAD-2, INODIN) only.
+
+50. **First Docker test by the author on a PC without a GPU (2026-12-22), CPU configuration.** The container
+    was built and `postCreateCommand` (`pip install -e .`) ended with "Successfully installed surrDAMH-2.0.0".
+    Versions in the freshly built image differ from the tested ones (unpinned by decision): torch 2.16.0+cpu
+    (tested 2.11.0), scikit-learn 1.10.0 (1.8.0), pandas 3.1.2 (3.0.3 here); numpy 2.2.6, scipy 1.16.3,
+    mpi4py 4.1.1 as tested. The examples were NOT yet reported as run there. pip 25.2 printed "DEPRECATION:
+    Legacy editable install ... (setup.py develop) ... pip 25.3 will enforce this behaviour change".
+    Reproduced in a scratch venv (pip 25.2, setuptools 80.9.0 and wheel installed, no pyproject.toml: legacy
+    path + the warning); with a three-line `pyproject.toml` (`[build-system] requires = ["setuptools>=64"]`,
+    `build-backend = "setuptools.build_meta"`) the same command builds an editable wheel, no warning, version
+    2.0.0, package imported from the source directory; a plain `pip install .` works too. Added
+    `pyproject.toml` (metadata stay in `setup.py`) and a test in `tests/unit/test_install_files.py`.
+    Consequence: the build is isolated, so `pip install -e .` downloads setuptools (needs network; pip >= 25.3
+    does this anyway).
