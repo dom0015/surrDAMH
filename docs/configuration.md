@@ -35,9 +35,9 @@ reproducibility of a run; `describe()` marks these fields with `*`.
 | `min_snapshots_initial` | `int` | `1` | Snapshots needed before the first surrogate is trained. | yes |
 | `min_snapshots_to_update` | `int` | `0` | New snapshots needed before each retraining. `0`: retrain whenever the updater says another pass would change the surrogate (the neural network trains continuously; polynomial, RBF and k-d-tree surrogates are refitted only after new snapshots). | yes |
 | `transform_before_surrogate` | `bool` | `False` | `False`: the surrogate works on the internal parameters of the chain; `True`: on the physical parameters the solver receives. | yes |
-| `use_surrogate_gradients` | `bool` | `True` | Allow Hamiltonian proposals to use surrogate gradients. Turned off with a warning if the surrogate has no gradients; the effective value is in `run_manifest.json`. | yes |
+| `use_surrogate_gradients` | `bool` | `True` | Allow Hamiltonian proposals to use surrogate gradients. Turned off with a warning if the surrogate has no gradients or if `transform_before_surrogate=True`; the effective value is in `run_manifest.json`. | yes |
 | `save_snapshots_to_file` | `bool` | `False` | Write every proposal (accepted, rejected, pre-rejected) to `sampling_output/raw_data/<stage>/rank%04d.csv`. | no |
-| `transform_before_saving` | `bool` | `True` | `False`: `samples/*.csv` stores internal-space instead of physical parameters. | no |
+| `transform_before_saving` | `bool` | `True` | `False`: `samples/*.csv` and `raw_data/*.csv` store internal-space instead of physical parameters. | no |
 | `max_collected_snapshots_per_loop` | `int` | `1000` | Maximum number of snapshots the collector receives per loop; this also limits how often the surrogate is retrained. | yes |
 | `max_sampler_isend_requests` | `int` | `100` | Size of the sampler's buffer of pending snapshot sends to the collector. | no |
 | `max_buffer_size` | `int` | `1 << 30` | Bytes reserved on each sampler for receiving a surrogate (`evaluator_transfer="mpi"` only). The collector raises `RuntimeError` if a surrogate does not fit; raise it for a large network. | no |

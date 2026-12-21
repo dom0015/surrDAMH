@@ -2,7 +2,8 @@
 
 A run writes everything under `Configuration.output_dir`: the sampler output in
 `sampling_output/`, the report in `post_processing_output/`. Every CSV file has a header row,
-and rows are written as they are produced, so a running or killed run can be inspected.
+and rows are written as they are produced, so a running or killed run can be inspected
+(`notes` and `adaptive_stats` are written when a stage ends).
 
 A run into a directory that already holds a run overwrites its files. If the directory holds
 per-stage files that the new run would not overwrite (a stage with another name, more chains,
@@ -30,9 +31,10 @@ that lists them and writes nothing: delete the directory or use another `output_
     surrogate_checkpoint.pt + surrogate_training_data.npz   surrogate state (see "Surrogate files")
     surrogate_evaluator.pkl                newest surrogate evaluator (evaluator_transfer="file" only)
     reference_cov_<hex>.npy                PCN(reference_cov=...) matrices
-  solver_output/rank<k>/                   scratch directory of a solver built from a SolverSpec
+  solver_output/rank<k>/                   scratch directory of a solver built from a SolverSpec (created on first use)
   post_processing_output/
-    report_extended.html, summary.csv, best_fit_solver_visualization_*.png   (write_report)
+    report_extended.html, summary.csv      (write_report)
+    best_fit_solver_visualization_*.png    (write_report, if the solver has visualize_solution)
     selection.json                         which chains form the posterior (see "Selection mask")
 ```
 
@@ -43,7 +45,7 @@ in the run, or in the whole lineage for a continued run. `rank%04d` is the chain
 
 A stage with `Stage(save_to_file=False)` writes no `samples`, `notes`, `subchain_stats`,
 `adaptive_stats`, `installations` or `versions` file; `raw_data`, `carry_over` and
-`last_sample` are still written.
+`last_sample` are still written. The report has no per-stage section for such a stage.
 
 ### `samples/<stage>/rank%04d.csv`
 
@@ -65,7 +67,8 @@ or after an `is_excluded` stage as that stage's first state). It is counted once
 of the later stage does not count it again, so its `multiplicity` is one less and can be 0.
 Hence per chain, with the `notes` counters:
 
-- first stage of a run: `sum(multiplicity) == accepted + rejected + pre-rejected + 1`;
+- first stage of a run, or a stage after a `save_to_file=False` stage:
+  `sum(multiplicity) == accepted + rejected + pre-rejected + 1`;
 - a stage whose previous stage wrote samples (also the first stage of a continued run):
   `sum(multiplicity) == accepted + rejected + pre-rejected`.
 
@@ -216,8 +219,10 @@ chain0 = np.repeat(run.samples[i][0][:, 1:1 + run.no_parameters],
 ```
 
 `RunData` fields, all per-stage lists in stage order: `samples[stage][chain]` (NumPy arrays),
-`notes[stage]`, `subchain_stats[stage]` and `adaptive_stats[stage]` (pandas DataFrames; `None`
-where the stage wrote none), `raw_data[stage][chain]` (DataFrames, `None` without snapshots),
+`notes[stage]`, `subchain_stats[stage]` and `adaptive_stats[stage]` (pandas DataFrames; the
+last two are `None` where the stage wrote none; a `save_to_file=False` stage has an empty
+`samples` list and an empty `notes` frame), `raw_data[stage][chain]` (DataFrames, `None`
+without snapshots),
 `carry_over[stage]` (`(carry_over, summary)` dict pair), `last_sample[stage_name]`
 (`(chains, p)` array), and `surrogate_quality`, `surrogate_quality_test`, `manifest`.
 `read_run(output_dir, load_raw_data=False)` skips `raw_data`, the largest output.
@@ -229,7 +234,8 @@ that does not match raises `surrDAMH.RunFormatError`.
 
 ### `Samples` and `write_report`
 
-`surrDAMH.post_processing.Samples(no_parameters, output_dir)` loads a run for statistics and
+`surrDAMH.post_processing.Samples(no_parameters, samples_dir)` (`samples_dir`: the run's
+`output_dir`) loads a run for statistics and
 plots (`get_mean_and_cov`, `calculate_effective_sample_size`, `calculate_gelman_rubin`,
 `plot_hist_grid`, `plot_chains`, ...; see `toy_examples/post_processing.py`). Per stage,
 `samples.list_of_stages[i]` holds `samples_compressed[chain]`, `weights[chain]` (the
@@ -242,7 +248,9 @@ including burn-in stages. `Samples(..., selection=True)` applies
 
 `run.write_report(...)` writes `report_extended.html` and `summary.csv` and returns the
 `Samples` object with every chain loaded; its `.posterior_view()` is what the report's pooled
-sections used. For a finished run, `surrDAMH.SamplingRun.load(output_dir, problem=None)`
+sections used. In an MPI script call it on every rank, like `run_sampling`: rank 0 writes the
+report, the other ranks wait and get `None`; a call on rank 0 only does not return.
+For a finished run, `surrDAMH.SamplingRun.load(output_dir, problem=None)`
 rebuilds the run object; pass `problem=` to get the report sections that need the prior or the
 solver (prior overlay, parameter names, posterior field statistics, best-fit visualization).
 

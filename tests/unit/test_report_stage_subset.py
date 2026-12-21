@@ -65,3 +65,17 @@ def test_report_with_an_excluded_first_stage_under_the_default_selection(tmp_pat
     assert list(summary["chains_in_posterior"]) == ["0/1", "1/1"]
     assert samples.chain_indices == [[0], [0]]
     assert samples.posterior_view().chain_indices == [[], [0]]
+
+
+def test_report_of_a_run_with_a_stage_that_saved_no_samples(tmp_path):
+    """A ``save_to_file=False`` stage has no samples: the report leaves its per-stage section out."""
+    run = _run(tmp_path, [Stage(proposal=RandomWalk(scale=0.5), max_evaluations=40),
+                          Stage(proposal=RandomWalk(scale=0.5), max_evaluations=40, save_to_file=False),
+                          Stage(proposal=RandomWalk(scale=0.5), max_evaluations=40)])
+    samples = run.write_report()   # all sections; used to stop with "Weights sum to zero"
+    html, _ = _report_files(run)
+    with open(html) as file:
+        text = file.read()
+    assert "Stage: alg0000_MH" in text and "Stage: alg0002_MH" in text
+    assert "Stage: alg0001_MH" not in text
+    assert samples.posterior_view().chain_indices == [[0], [], [0]]

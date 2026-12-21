@@ -1,10 +1,10 @@
 # SurrDAMH
 
-SurrDAMH is a Python library for Bayesian inversion by MCMC sampling of the posterior of
-an expensive forward model. It implements Metropolis–Hastings (MH) and delayed-acceptance
-MH (DAMH), in which a surrogate model of the forward model is trained during the sampling
-and screens the proposals, so that the expensive model is evaluated only for promising
-ones. Several chains run in parallel with MPI; they share one surrogate and, optionally, a pool of
+SurrDAMH is a Python library for Bayesian inversion by MCMC sampling of the posterior.
+It implements Metropolis–Hastings (MH) and delayed-acceptance MH (DAMH), in which a
+surrogate model of the forward model is trained during the sampling and screens the
+proposals, so that the forward model is evaluated only for promising ones.
+Several chains run in parallel with MPI; they share one surrogate and, optionally, a pool of
 solver processes. Available surrogates: polynomial, radial basis functions, nearest neighbours
 (kd-tree) and a neural network (PyTorch). Available proposals: random walk, pCN and
 Hamiltonian (plus block and mixture combinations).

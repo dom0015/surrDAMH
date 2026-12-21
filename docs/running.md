@@ -14,7 +14,7 @@ problem = surrDAMH.Problem(prior, likelihood, solver)
 run = problem.run_sampling(conf, stages, surrogate_updater=updater)        # MPI; call on every rank
 # or one chain in one process, without MPI:
 run = problem.run_sampling_local(conf, stages, surrogate_updater=updater)
-run.write_report(observations=...)
+run.write_report(observations=...)                                        # after an MPI run: also on every rank
 ```
 
 By default the prior is truncated to a box of `prior_bound=8.0` scales around its centre
@@ -174,8 +174,8 @@ not been validated.
 uses torch (samplers evaluating the network, the collector training it on the CPU). Without it
 torch uses all cores in every process, which oversubscribes the node when several ranks use the
 network. `torch_threads=None` leaves torch's default. The same value applies on every rank. The
-effective count is recorded in `run_manifest.json` as `environment.torch_num_threads`. This
-setting affects only speed, not results.
+effective count is recorded in `run_manifest.json` as `environment.torch_num_threads` (`null`
+when the run does not load torch). This setting affects only speed, not results.
 
 ## Evaluator hand-over through a file
 

@@ -20,9 +20,10 @@ class MySolver(surrDAMH.Solver):
   created the first time `self.output_dir` is read. Keep both keyword arguments in your own
   `__init__`; the library passes them when it builds the solver from a `SolverSpec`.
 - `no_parameters`, `no_observations`: declare both, via `super().__init__(...)` or by
-  assignment. `Problem` reads them from a solver instance to resolve the sizes of the run
-  (see `docs/configuration.md`, "Sizes"). They must agree with the prior and the
-  likelihood.
+  assignment. `Problem` reads them from a solver instance to resolve the sizes of the run.
+  A `SolverSpec` carries no sizes: give them on the prior and the likelihood (`dim=` or a
+  vector) or as `Problem(no_parameters=..., no_observations=...)`. They must agree with the
+  prior and the likelihood.
 - `set_parameters(parameters)`: the default stores the array in `self.parameters` and raises
   `ValueError` if its size differs from `no_parameters`. Override it only if the model needs
   the parameters in another form.
@@ -37,7 +38,8 @@ what `set_parameters` stored.
 `get_observations()`. `tag < 0` marks a failed solve: the log-likelihood is `-inf`, the
 sample is kept out of the surrogate training data, and (in a solvers pool) zeros are
 passed on as observations. Do not use `tag = -2`; the library uses it for non-finite
-proposals that never reach the solver.
+proposals that never reach the solver. A failed solve of the initial sample stops the run
+with `RuntimeError`.
 
 **Optional extras** for `SamplingRun.write_report()`: `visualize_solution(show=False)`
 returns a list of matplotlib `(figure, axes)` pairs for the best-fit sample (default: none);

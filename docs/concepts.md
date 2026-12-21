@@ -26,9 +26,12 @@ the default).
 - `Normal(mean, sd|cov)` as a prior: the internal prior is `N(0, I)`,
   `transform(z) = mean + L z` with `L Lᵀ = cov`.
 - `PriorIndependentComponents`: the internal prior is `N(0, I)`, each component's `transform`
-  maps a standard normal variable to its marginal. No Jacobian term is needed: the target is
-  defined for the internal variable, whose prior is exactly `N(0, I)`.
+  maps a standard normal variable to its marginal.
 - `GaussianMixture`, `FromScipy`: `transform` is the identity.
+
+In internal coordinates `z` the chain targets `∝ L(T(z)) p_int(z)`, where `T = prior.transform`
+and `p_int` is the internal prior. `T` maps `p_int` to the prior `p`, so `T(z)` of a sample `z`
+of this target is a sample of `π`; no Jacobian term appears.
 
 Proposal scales, `lhs_scale` and `initial_samples_distribution` are given in internal
 coordinates, and so is the surrogate's input unless
@@ -37,7 +40,7 @@ coordinates, and so is the surrogate's input unless
 ## Bounded prior (`prior_bound`)
 
 `Problem(..., prior_bound=R)` (default `8.0`) truncates the prior to the box
-`B = {u : |u_i − m_i| ≤ R s_i}` in internal coordinates; the target is `∝ 1_B(u) L(u) p(u)`.
+`B = {z : |z_i − m_i| ≤ R s_i}` in internal coordinates; the target is `∝ 1_B(z) L(T(z)) p_int(z)`.
 `m`, `s` are the centre and scale of the internal prior per coordinate: `0`, `1` for `Normal`
 and `PriorIndependentComponents`, the mixture mean and standard deviation for `GaussianMixture`,
 `mean` and `sqrt(diag(cov))` for `FromScipy(multivariate_normal(...))`; other priors need
@@ -93,10 +96,12 @@ collector retrains them, only between outer iterations, and re-evaluates `L~(x)`
 state with the new one. Every outer step is therefore an exact Metropolis-Hastings step for `π`,
 built with the surrogate installed at that moment.
 
-- `surrogate_model_updates=False`: the surrogate is fixed for the stage, which is then a
-  standard delayed-acceptance chain that leaves `π` invariant.
-- `surrogate_model_updates=True`: the kernel changes with the surrogate; beyond the property of
-  each single step, no convergence statement is made for such a stage.
+- `surrogate_model_updates=False` and a proposal that does not adapt (`adaptive=False` or a
+  given step): the stage is a standard delayed-acceptance Markov chain with invariant
+  distribution `π`.
+- `surrogate_model_updates=True`, or a proposal that adapts during the stage (the default): the
+  kernel changes during the stage; beyond the property of each single step, no convergence
+  statement is made for such a stage.
 
 ## Stages
 
@@ -109,11 +114,12 @@ restarts from the state this stage started at; its samples are also left out by 
 ## How samples are stored
 
 `samples/<stage>/rank%04d.csv` has one row per visited state: multiplicity, parameters,
-log-posterior. The multiplicity is the number of iterations spent in the state, 1 plus the
-proposals rejected or pre-rejected from it. A row is written when the chain leaves the state and
-at the end of the stage. The next stage starts from that last state and writes its first row
-without the leading 1 (it may be 0), so every state is counted once. Averages weighted by
-multiplicity equal averages over the full chain. Details: [`outputs.md`](outputs.md).
+log-posterior (log-likelihood plus the log of the internal prior). The multiplicity is the number of
+iterations spent in the state, 1 plus the proposals rejected or pre-rejected from it. A row is
+written when the chain leaves the state and at the end of the stage. The next stage starts from that
+last state and, if this stage saved its samples, writes its first row without the leading 1 (it may
+be 0), so every state is counted once. Averages weighted by multiplicity equal averages over the
+full chain. Details: [`outputs.md`](outputs.md).
 
 ## Posterior-affecting fields
 

@@ -29,7 +29,7 @@ contract (in `surrDAMH/surrogates/parent.py`):
 |---|---|
 | `add_data(parameters, observations, multiplicity=None)` | Shapes `(n, no_parameters)`, `(n, no_observations)`, `(n, 1)`. |
 | `train()` | Called periodically by the collector, also when no new data arrived. Updaters that refit inside `get_evaluator()` leave it empty. |
-| `needs_retraining(new_snapshots)` | Asked before every retraining. Default: `new_snapshots > 0` (a fit on identical data gives the identical model). `NeuralNetworkUpdater` returns `True`, so with `min_snapshots_to_update=0` (default) it trains continuously. |
+| `needs_retraining(new_snapshots)` | Asked before every retraining. Default: `new_snapshots > 0` (a fit on identical data gives the identical model). `NeuralNetworkUpdater` returns `True` once it holds a snapshot, so with `min_snapshots_to_update=0` (default) it trains continuously. |
 | `get_evaluator()` | Returns a picklable `Evaluator`. |
 | `supports_gradients()` | Whether its evaluators provide derivatives (default `False`). |
 | `save_state`, `load_state`, `supports_state_persistence()` | Checkpointing, see "Saving and reusing". |
@@ -58,7 +58,7 @@ All are in `surrDAMH.surrogates`. Every constructor also takes `weighting`
 
 | Updater | Constructor (defaults) | Notes |
 |---|---|---|
-| `PolynomialSklearnUpdater` | `(no_parameters, no_observations, max_degree=5, alpha=1e-6)` | Standardize, polynomial features, ridge regression with penalty `alpha`. The degree grows with the number of snapshots, up to `max_degree`, and never beyond the point where the polynomial has as many terms as snapshots. No gradients. |
+| `PolynomialSklearnUpdater` | `(no_parameters, no_observations, max_degree=5, alpha=1e-6)` | Standardize, polynomial features, ridge regression with penalty `alpha`. The degree grows with the number of snapshots, up to `max_degree`, and only while the polynomial has fewer terms than snapshots. No gradients. |
 | `RBFInterpolationUpdater` | `(no_parameters, no_observations, kernel="thin_plate_spline", smoothing=0.0, epsilon=None, degree=None, max_neighbors=50, neighbors=None, dedup_tolerance=0.0, verbose=False)` | `scipy.interpolate.RBFInterpolator`, refitted each time (`kernel`, `smoothing`, `epsilon`, `degree`, `neighbors` are passed to it). Duplicate locations are merged. Above `max_neighbors` snapshots a local fit over the nearest ones is used (`None` = always global). No gradients. |
 | `KDTreeUpdater` | `(no_parameters, no_observations, no_nearest_neighbors)` | Inverse-distance-weighted average of the `no_nearest_neighbors` nearest snapshots (`1` = nearest neighbour). Required argument, no default. No gradients. |
 | `NeuralNetworkUpdater` | see below | Torch multilayer perceptron. The only surrogate with gradients. |
@@ -69,7 +69,7 @@ required by the `Hamiltonian` proposal, so it works only with this surrogate
 
 ```python
 updater = surrDAMH.surrogates.NeuralNetworkUpdater(
-    no_parameters=conf.no_parameters, no_observations=conf.no_observations,
+    no_parameters=problem.no_parameters, no_observations=problem.no_observations,
     hidden_layer_sizes=(64, 64))
 ```
 

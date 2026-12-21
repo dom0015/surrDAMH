@@ -2,8 +2,8 @@
 
 `surrDAMH.stages.Stage` describes one sampling stage: an algorithm, a proposal and a stopping
 rule. The list of stages runs in order on every chain; each stage continues from the last
-sample of the previous one. Each stage writes its outputs to a directory named
-`alg%04d_<MH|MH-adaptive|DAMH|DAMH-SMU>`.
+sample of the previous one. Each stage writes its outputs to directories named
+`alg%04d_<MH|MH-adaptive|DAMH|DAMH-SMU>` (one per kind of output, see `docs/outputs.md`).
 
 The proposal is a spec object from `surrDAMH.proposals` (`RandomWalk`, `PCN`, `Hamiltonian`,
 `Block`, `Mixture`), passed as `Stage(proposal=...)`.
@@ -32,7 +32,7 @@ Stage(proposal=Mixture([RandomWalk(scale=0.05), RandomWalk()], probabilities=[0.
 | `subchain_length` | `int` | `1` | DAMH only: surrogate-only MH steps between two exact-model evaluations. |
 | `surrogate_model_updates` | `bool\|None` | `None` | Keep receiving retrained surrogates during the stage. `None` resolves to `True` for DAMH (DAMH-SMU) and `False` for MH. An MH stage may set `True` only if its proposal needs surrogate gradients (`Hamiltonian`, also inside a `Block`/`Mixture`); the gradient surrogate is then refreshed once per iteration. On any other MH stage `True` is reset to `False` with a warning. |
 | `use_only_surrogate` | `bool` | `False` | Use the surrogate in place of the exact model. For exploration only: the samples do not follow the posterior. Forces `send_snapshots_to_collector=False`. |
-| `save_to_file` | `bool` | `True` | Write this stage's output files (samples, notes, statistics). |
+| `save_to_file` | `bool` | `True` | Write this stage's output files (samples, notes, statistics); `carry_over` and `last_sample` are written in any case. |
 | `send_snapshots_to_collector` | `bool` | `True` | Use this stage's exact-model evaluations as surrogate training data. Set `False` on a final stage with a frozen surrogate, where nothing uses a retrained surrogate. |
 | `is_excluded` | `bool` | `False` | Discarded exploration: the next stage restarts from the sample at which this stage started, and this stage is left out of the posterior by default. |
 | `burn_in` | `bool` | `False` | Warm-up: the chain continues into the next stage as after a normal stage, but this stage is left out of the posterior by default. Cannot be combined with `is_excluded=True` (`ValueError`). |
@@ -56,9 +56,9 @@ The other three apply to stages that use a surrogate.
 | `exact_step_probability` | `float` in `[0, 1]` | `0.0` | (experimental) Probability that an outer iteration is an exact MH step with its own proposal instead of the delayed-acceptance step. Each exact step costs one exact evaluation. |
 | `exact_step_proposal` | `"random_walk"\|"prior"` | `"random_walk"` | (experimental) Proposal of the exact step: an adaptive random walk, or an independent draw from the prior. |
 | `exact_step_scale` | `float > 0\|None` | `None` | (experimental) With a number `s`, the exact step's random walk is fixed with covariance `s * (2.38^2/d) * Σ̂`, `Σ̂` = the chain's posterior covariance estimate at stage start. Cannot be combined with `exact_step_proposal="prior"`. |
-| `audit_prerejected` | `float` in `[0, 1]` | `0.0` | (experimental) Probability that a proposal rejected by the surrogate is also evaluated with the exact model. The chain is unchanged; the point is written to `raw_data` and sent to the collector as training data. |
+| `audit_prerejected` | `float` in `[0, 1]` | `0.0` | (experimental) Probability that a proposal rejected by the surrogate is also evaluated with the exact model. The chain is unchanged; the point is written to `raw_data` (with `save_snapshots_to_file=True`) and sent to the collector as training data (unless `send_snapshots_to_collector=False`). |
 | `polyak_averaging` | `bool` | `False` | (experimental) Install a running mean of the network parameters of the surrogate versions of this stage instead of the newest version (neural network only). |
-| `surrogate_error_model` | `bool` | `False` | (experimental) Replace every surrogate likelihood of the stage by `N(y; G~(u) + ε̄, Σ_noise + Σ_surr)`, with the mean and covariance of the surrogate residuals. Needs a `Normal` likelihood. The exact likelihood is not changed. |
+| `surrogate_error_model` | `bool` | `False` | (experimental) Replace every surrogate likelihood of the stage by `N(y; G~(u) + ε̄, Σ_noise + Σ_surr)`, with the mean and covariance of the surrogate residuals. Needs a `Normal` likelihood (otherwise ignored with a note). The exact likelihood is not changed. |
 | `installation` | `RandomisedInstallation\|AveragedInstallation\|None` | `None` | (experimental) Rule for when and what the stage installs of the surrogate versions it receives; see "Installation rules". |
 
 ## Proposal specs (`surrDAMH.proposals`)
@@ -75,10 +75,10 @@ value.
 | Spec | Field | Type | Default | Meaning |
 |---|---|---|---|---|
 | `RandomWalk` | `scale` | `float\|ArrayLike\|None` | `None` | Gaussian step in the prior's internal space: a scalar sd, a vector of sds, or a covariance matrix. `None`: carried value, else the prior covariance times `2.38²/d`. |
-| `RandomWalk` | `adaptive` | `bool\|None` | `None` | Adapt the covariance (estimated from the chain) and its scale (to reach `target_rate`). `None` = `True` iff `scale` is `None`. `adaptive=False` without a `scale` uses the default for the whole stage and prints a warning. |
+| `RandomWalk` | `adaptive` | `bool\|None` | `None` | Adapt the covariance (estimated from the chain) and its scale (to reach `target_rate`). `None` = `True` iff `scale` is `None`. `adaptive=False` without a `scale` keeps the carried value for the whole stage; if no earlier stage provides one, it uses the default and prints a warning. |
 | `RandomWalk` | `target_rate` | `float\|None` | `None` | Target acceptance rate of the adaptation; `None` = `0.234`. |
 | `RandomWalk` | `adapt_shape` | `bool` | `True` | `False`: only the scale adapts; the covariance shape stays the starting one. A non-isotropic `scale` given to an adaptive walk (e.g. a Laplace approximation) is also the target towards which the early covariance estimate is shrunk. |
-| `PCN` | `beta` | `float\|None` | `None` | Step in `(0, 1]`; `None`: carried value, else `0.5`. `beta=1` is an independent draw from the prior. |
+| `PCN` | `beta` | `float\|None` | `None` | Step in `(0, 1]`; `None`: carried value, else `0.5`. `beta=1` is an independent draw from the prior (an adaptive pCN needs `beta < 1`). |
 | `PCN` | `adaptive` | `bool\|None` | `None` | Adapt `beta`; `None` = `True` iff `beta` is `None`. |
 | `PCN` | `target_rate` | `float\|None` | `None` | `None` = `0.234`. |
 | `PCN` | `reference_cov` | `ArrayLike\|None` | `None` | A matrix `Σ` gives generalized pCN, `x' = m + (I − β²Σ)^½ (x − m) + β Σ^½ ξ`, so the moves follow `Σ` (e.g. a Laplace approximation). `Σ` is in the prior's internal coordinates, symmetric `(d, d)`, eigenvalues in `(0, 1]`. Not allowed inside a `Block`. |
@@ -178,7 +178,8 @@ In a DAMH stage an adaptive proposal adapts its step on the per-step acceptance 
 against the surrogate, once per sub-chain step and on every outer iteration (also those rejected
 by the surrogate). The outer acceptance is reported but not targeted, because it measures the
 surrogate error rather than the step. The adapted step therefore does not depend on
-`subchain_length`. The random walk's covariance shape is updated once per outer iteration.
+`subchain_length`. The chain statistics behind the random walk's covariance shape are updated
+once per outer iteration.
 
 ## Cross-stage carry-over of an adaptive stage
 
@@ -232,8 +233,8 @@ Stage(algorithm="DAMH", proposal=RandomWalk(scale=0.5), max_evaluations=20_000,
   parameters: an adaptive proposal, or an adaptive exact-step random walk, raises `ValueError`.
 
 A rule cannot be combined with `polyak_averaging=True` (`ValueError`). A stage with a rule adds
-`installations, versions_received` to `notes` and writes `installations/<stage>/rank%04d.csv`
-(see `docs/outputs.md`).
+`installations, versions_received` to `notes` and writes `installations/<stage>/rank%04d.csv` and
+`versions/<stage>/rank%04d.csv` (see `docs/outputs.md`).
 
 ## Invalid combinations that raise
 

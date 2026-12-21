@@ -175,6 +175,8 @@ class SamplesReports(SamplesPlots):
         from io import BytesIO
         # Initialize stages to display
         stages_to_disp = self._resolve_stages(stages_to_disp)
+        # a stage with save_to_file=False has no samples to display
+        stages_to_disp = [stage for stage in stages_to_disp if self.list_of_stages[stage].no_chains > 0]
         if posterior is None:
             posterior = self
         # pooled sections: the displayed stages the posterior has at least one chain of

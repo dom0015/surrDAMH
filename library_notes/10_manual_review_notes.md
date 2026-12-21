@@ -2515,7 +2515,7 @@ complete; robust pre-rejects ~70 %, fast ~20 %; posterior means differ at the Mo
     tests still carry history in their own comments (tests are not part of the release).
     Not cleaned: `toy_examples/solver_examples/bimodal*.py` and the other files that do not go to the release.
 
-47. **Two start-up fixes in `Problem.run_sampling` (2026-12-22, author: "yes"; item 45 (a), (b)).**
+47. **Two start-up fixes in `Problem.run_sampling` (2026-12-21, author: "yes"; item 45 (a), (b)).**
     (a) `check_tag_upper_bound(stages)` moved out of the automatic-mode branch: called on rank 0 of every MPI
     run (diagnostic only; here MPICH reports `MPI_TAG_UB` = 1073741823, so nothing is printed in practice).
     (b) New `ValueError` before any MPI communication when `use_collector=False`, `surrogate_evaluator` is
@@ -2528,7 +2528,7 @@ complete; robust pre-rejects ~70 %, fast ~20 %; posterior means differ at the Mo
     and `::test_run_sampling_checks_the_mpi_tag_bound_in_every_run`; with the previous `core.py` the first
     aborts the test process (MPI abort, exit code 1) and the second fails. `docs/configuration.md` updated.
 
-48. **Release mechanics and audit of the release preview (2026-12-22).** Author decision: the "Co-Authored-By:
+48. **Release mechanics and audit of the release preview (2026-12-21).** Author decision: the "Co-Authored-By:
     Claude" lines may stay on `working_Kuba`; the release must not carry them. Therefore the release is ONE
     new commit on `Version2` whose tree is the release preview (`tmp_release_preview/`, built by the scratch
     script from HEAD), with a commit message WITHOUT the co-author line, tagged `v2.0.0`; `working_Kuba` is
@@ -2543,7 +2543,7 @@ complete; robust pre-rejects ~70 %, fast ~20 %; posterior means differ at the Mo
     `surrDAMH/` since v1.0) and M. Béreš (3): acknowledgement line to consider; the run manifest records the
     host name and git state.
 
-49. **Removals after the preview audit (2026-12-22, author: "per your recommendations"; uncommitted at the time
+49. **Removals after the preview audit (2026-12-21, author: "per your recommendations"; uncommitted at the time
     of writing).** Removed on `working_Kuba`: `Configuration.evaluator_transfer="mpi_pull"` (reserved value that
     only raised; an unknown value still raises `ValueError`), `surrDAMH/modules/Gaussian_process.py` (helper
     that assembled a block noise covariance; used by nothing in the library, only by two tests, removed with
@@ -2573,11 +2573,11 @@ complete; robust pre-rejects ~70 %, fast ~20 %; posterior means differ at the Mo
     `save_snapshots`, `tools.evaluate_on_a_grid`. Kept: `lognormal_to_normal`, `beta_to_normal`,
     `PosteriorStatistics.merge`, `NeuralNetworkUpdater.initial_training`. Consequence: the unlisted,
     not-runnable `toy_examples/sampling_TSX.py` calls the removed `updater.save_snapshots()`.
-    **Author decision 2026-12-22:** no acknowledgement of other contributors in README (two wordings were
+    **Author decision 2026-12-21:** no acknowledgement of other contributors in README (two wordings were
     offered and declined). README has affiliations (two departments) and the funding acknowledgement
     (EURAD-2, INODIN) only.
 
-50. **First Docker test by the author on a PC without a GPU (2026-12-22), CPU configuration.** The container
+50. **First Docker test by the author on a PC without a GPU (2026-12-21), CPU configuration.** The container
     was built and `postCreateCommand` (`pip install -e .`) ended with "Successfully installed surrDAMH-2.0.0".
     Versions in the freshly built image differ from the tested ones (unpinned by decision): torch 2.16.0+cpu
     (tested 2.11.0), scikit-learn 1.10.0 (1.8.0), pandas 3.1.2 (3.0.3 here); numpy 2.2.6, scipy 1.16.3,
@@ -2605,7 +2605,7 @@ complete; robust pre-rejects ~70 %, fast ~20 %; posterior means differ at the Mo
     and the docstring of `debug` updated. Tests: default 1099 passed before the new test, +2 new
     (`test_run_sampling_local_prints_the_settings_only_in_debug_mode`), MPI 89, pinned 13.
 
-51. **`neural_network_hamiltonian.py` now moves between the two regions of its posterior (2026-12-22, author
+51. **`neural_network_hamiltonian.py` now moves between the two regions of its posterior (2026-12-21, author
     request: "the most universal option of the earlier tests, if possible not breaking ergodicity").**
     Geometry (grid 1001 x 1001 on [-5, 5]^2): the 99.9 % highest-density set has two connected components,
     a left one around (-1.79, 0.18) with mass 0.301 and a right banana around (1.40, -0.78) with mass 0.698;
@@ -2639,7 +2639,7 @@ complete; robust pre-rejects ~70 %, fast ~20 %; posterior means differ at the Mo
     `alg0002_DAMH` (test adapted). README line and the header of `neural_network_random_walk.py` updated.
     The notebook with MPI keeps the plain Hamiltonian proposal (unimodal problem).
 
-52. **Leftovers of an earlier run in `output_dir` (2026-12-22; found in the author's test on the second PC).**
+52. **Leftovers of an earlier run in `output_dir` (2026-12-21; found in the author's test on the second PC).**
     Symptom there: `neural_network_hamiltonian.py` (new version, last stage `alg0002_DAMH`) run into a
     directory that held the old version's `alg0002_DAMH-SMU`: sampling finished, the report stopped with
     `RunFormatError: stage index 2 is used by two directories`. Cause: nothing cleans the output directory
@@ -2659,10 +2659,10 @@ complete; robust pre-rejects ~70 %, fast ~20 %; posterior means differ at the Mo
     write one; a stale `selection.json` with the same stage names is still reused (documented behaviour).
     Tests: `tests/unit/test_leftover_outputs.py` (6). `docs/outputs.md` and the `Raises` section of
     `run_sampling` updated. Eight repeated runs of the example into fresh directories: all rc 0.
-    **Author confirmations (2026-12-22):** the release has no tests and no `img.png`; she takes care of
+    **Author confirmations (2026-12-21):** the release has no tests and no `img.png`; she takes care of
     the two questions at the institute (ASEP/RIV licence field, consent with the GPL).
 
-53. **Author's test on a second PC without a GPU (2026-12-21/22, VS Code Dev Containers).** Reported by the
+53. **Author's test on a second PC without a GPU (2026-12-21, VS Code Dev Containers).** Reported by the
     author, not run by me. (a) CPU configuration (`.devcontainer/cpu/devcontainer.json`): image builds,
     `pip install -e .` succeeds, `torch 2.16.0+cpu`, `cuda.is_available()` False; all 9 example scripts
     finish (the Hamiltonian one after the old output directory was removed, item 52); both notebooks work
@@ -2674,3 +2674,36 @@ complete; robust pre-rejects ~70 %, fast ~20 %; posterior means differ at the Mo
     emcee 3.1.6. README "Tested with" sentence extended accordingly. **Not reported from that PC:** the
     Python, MPICH and dolfinx versions (same base image, so presumably the same as here), the other
     examples and the notebooks in the default configuration, training on a GPU with PyTorch 2.16.0.
+
+54. **Correctness check of all markdown pages (2026-12-21, requested by the author).** Six checkers
+    (concepts and stages by Opus, the rest by Sonnet), read-only, each statement against the code, snippets
+    and small runs in a scratch directory; every finding verified by me before the edit.
+    (a) **Code bug found:** `write_report()` of a run with a `save_to_file=False` stage stopped with
+    `ZeroDivisionError: Weights sum to zero` (`html_report.py`, per-stage mean of a stage without samples);
+    reproduced on a single run and on a lineage. Fix: `html_report_extended` drops stages without chains from
+    `stages_to_disp`. New test `test_report_of_a_run_with_a_stage_that_saved_no_samples` (fails without the
+    fix). The line "CpUS unavailable for stages [k]: min() iterable argument is empty" is still printed for
+    such a stage (cosmetic, not changed).
+    (b) **Wrong in the docs:** `writing_a_surrogate.md` snippet used `conf.no_parameters` (None before
+    `run_sampling`) -> `problem.no_parameters`; `writing_a_solver.md` referred to a section "Sizes" that does
+    not exist and did not say that a `SolverSpec` carries no sizes.
+    (c) **Statement that needed a condition:** `concepts.md`, "`surrogate_model_updates=False` ... leaves pi
+    invariant" holds only with a proposal that does not adapt (the default adapts; `Stage.describe()` warns).
+    Reworded; the internal-coordinates paragraph now uses `z`, `T = prior.transform`, `p_int`. **For the
+    author to read**, the page is mathematical.
+    (d) Incomplete statements completed in `configuration.md` (2), `running.md` (1), `outputs.md` (7),
+    `stages.md` (8), `writing_a_*.md` (3), `concepts.md` (2). README and the release changelog: no false
+    statement; release build script now also removes "tests" from the README docs list and the licence
+    bullet reads "(version 1.0 had no licence file)".
+    (e) Code comment `algorithms.py` (sub-chain ratio) had `Q(y->x)/Q(x->y) = pi~(y)/pi~(x)`; correct is
+    `pi~(x)/pi~(y)`; comment only, the code was right.
+    (f) **Trap documented, not changed:** after an MPI run `write_report()` is collective (rank 0 writes, the
+    others wait in a barrier); a script that calls it on rank 0 only never ends (a checker's script did
+    exactly that and ran into its time limit). Now stated in `outputs.md` and `running.md`.
+    (g) **Not changed:** `Block(groups=...)` is not validated (groups that do not cover
+    all parameters or overlap are accepted silently) -- author's decision 2026-12-21: leave as it is; the warning text of `_configure_surrogate_gradients`
+    still says "deprecated"; `README.md` wording changes requested by the author the same day: no
+    "expensive" forward model, documentation "written with the use of AI".
+    (h) **Not checked by anyone:** arXiv number of the method paper, image sizes in README, Docker commands
+    (not run), `diffusion_grf.py` and the automatic mode against `stages.md`/`outputs.md`, the installation
+    formulas (read only), killing a run to confirm the streamed CSV files.

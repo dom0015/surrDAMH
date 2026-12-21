@@ -963,12 +963,12 @@ earlier per-workstream layout; no entry's substance changed, only its grouping.
   imports torch records `environment.torch_num_threads: null` in `run_manifest.json` (before: the number).
   Tests `tests/unit/test_torch_threads.py`, `tests/mpi/test_mpi_torch_threads.py`. Review item 39.
 
-- **`run_sampling_local` prints the settings only with `Configuration(debug=True)`** (2026-12-22, author
+- **`run_sampling_local` prints the settings only with `Configuration(debug=True)`** (2026-12-21, author
   approved): `describe()` of the configuration, the problem and every stage used to be printed by every local
   run (about 30 lines), while an MPI run printed it only in debug mode. The stage list of an automatic run is
   still printed. Output only; the samples are unchanged. Test in `tests/unit/test_problem.py`. Review item 50.
 
-- **A run refuses an `output_dir` with leftovers of an earlier run** (2026-12-22, author's choice).
+- **A run refuses an `output_dir` with leftovers of an earlier run** (2026-12-21, author's choice).
   `run_sampling` and `run_sampling_local` raise `FileExistsError` at start-up, before anything is written, when
   the directory holds per-stage results that the run would not overwrite (a stage with another name, more
   chains, raw data that this run does not save); the message lists them. Before, the readers took every file
@@ -1264,13 +1264,18 @@ earlier per-workstream layout; no entry's substance changed, only its grouping.
 - **`plot_acceptance_rates()` clipped the rotated stage names** (2026-12-21): the figure now calls
   `tight_layout()`. Test `tests/unit/test_plots_backend_and_prior.py`.
 
-- **Two start-up checks of `run_sampling`** (2026-12-22, author approved). (1) The diagnostic of the MPI tag
+- **Two start-up checks of `run_sampling`** (2026-12-21, author approved). (1) The diagnostic of the MPI tag
   range (`check_tag_upper_bound`) was called only in the automatic mode (wrong indentation); it now runs on
   rank 0 of every MPI run. It only warns, and only when a run could exceed `MPI_TAG_UB`. (2) A DAMH stage or a
   `Hamiltonian` proposal with `use_collector=False` and no `surrogate_evaluator` now raises a `ValueError` at
   start-up that names the stage and the three ways out (collector, fixed evaluator, `run_sampling_local`);
   before, a given `surrogate_updater` was ignored silently and the sampler stopped at a bare `assert`. Runs
   that worked before are unchanged. Tests in `tests/unit/test_problem.py`. Review item 47.
+- **Report of a run with a `save_to_file=False` stage** (2026-12-21): `write_report()` stopped with
+  `ZeroDivisionError: Weights sum to zero` in the per-stage section of a stage that saved no samples
+  (also for a lineage that contains such a stage). The report now leaves that stage out of the per-stage
+  sections ("included in this report: no"); the summary tables keep it. Test:
+  `tests/unit/test_report_stage_subset.py`. Review item 54.
 
 ### Additions
 
@@ -2157,7 +2162,7 @@ earlier per-workstream layout; no entry's substance changed, only its grouping.
   report and its warm-up is burn-in). New Jupyter notebooks `notebook_without_mpi.ipynb` and
   `notebook_with_mpi.ipynb` (elastic-bar model with a unimodal posterior), executed by
   `tests/mpi/test_mpi_notebooks.py`.
-  `neural_network_hamiltonian.py` (2026-12-22, **its samples change**): mixture of a Hamiltonian component
+  `neural_network_hamiltonian.py` (2026-12-21, **its samples change**): mixture of a Hamiltonian component
   and a flattened-likelihood one (`likelihood_weight=0.05`, probability 0.3), 20 steps per trajectory, counted
   stage with the step and the network fixed; the chains now move between the two regions of the posterior.
   No longer listed in README/docs (files kept on the development branch):
@@ -2206,7 +2211,7 @@ earlier per-workstream layout; no entry's substance changed, only its grouping.
   (2026-10-09, author request). Output-only; `calculate_CpUS`'s return value and `summary.csv`
   are unaffected.
 
-- **Unused code removed before v2.0.0** (2026-12-22, author approved): the reserved value
+- **Unused code removed before v2.0.0** (2026-12-21, author approved): the reserved value
   `Configuration.evaluator_transfer="mpi_pull"` (it only raised `NotImplementedError`),
   `surrDAMH/modules/Gaussian_process.py`, six functions of `modules/tools.py`
   (`generate_surrogate_test_data`, `compute_test_log_posterior`, `normalized_weights_from_log_posterior`,
@@ -2264,3 +2269,10 @@ earlier per-workstream layout; no entry's substance changed, only its grouping.
   "see note 30 §4", "author decision 6, 2026-09-17", "(finding 2.9)"); the experimental options are marked
   "(experimental)" in their docstrings. No code changed (the syntax trees without docstrings are identical
   to the previous commit). Review item 46.
+- **Second correctness check of every markdown page** (2026-12-21): each statement of `README.md` and
+  `docs/*.md` compared with the code, snippets run. Corrected: the `NeuralNetworkUpdater` snippet used
+  `conf.no_parameters` (`None` before the run), a reference to a section that does not exist, the validity
+  statement for a stage with a fixed surrogate (needs a proposal that does not adapt), the notation of the
+  internal coordinates, and about twenty incomplete statements; `write_report()` after an MPI run is
+  documented as a call on every rank. `docs/README.md` now says the documentation was written with the
+  use of AI. Review item 54.

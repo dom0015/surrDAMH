@@ -1393,7 +1393,7 @@ class Algorithm_DAMH(AlgorithmBase):  # initiated by SAMPLERs
                 assert self.current.log_likelihood_approx is not None
                 # Delayed-acceptance correction. The sub-chain is an MH kernel that is reversible
                 # w.r.t. the surrogate posterior pi~, so its transition density satisfies
-                #     Q(y -> x) / Q(x -> y) = pi~(y) / pi~(x) = [L~(y) prior(y)] / [L~(x) prior(x)].
+                #     Q(y -> x) / Q(x -> y) = pi~(x) / pi~(y) = [L~(x) prior(x)] / [L~(y) prior(y)].
                 # The outer MH ratio is pi(y) Q(y -> x) / (pi(x) Q(x -> y)) = L(y) L~(x) / (L(x) L~(y)),
                 # i.e. the prior cancels and
                 #     log alpha = [log L(y) - log L(x)] - [log L~(y) - log L~(x)].
