@@ -65,7 +65,7 @@ For a specific CUDA version see https://pytorch.org/get-started/locally/.
 git clone https://github.com/dom0015/surrDAMH.git && cd surrDAMH
 pip install -r requirements-minimal.txt      # about 0.4 GB
 pip install --no-deps -e .
-cd toy_examples && python3 one_process_only.py
+cd toy_examples && python3 without_mpi.py
 ```
 
 One chain in one process with a polynomial surrogate; no MPI library, no PyTorch and no GPU
@@ -102,16 +102,16 @@ cd toy_examples && mpiexec -n 2 python3 -m mpi4py minimal_example.py
 Run them from `toy_examples/`; the launch command is in each file's header.
 
 - `minimal_example.py`: smallest run, plain MH, no surrogate.
-- `typical_example.py`: typical workflow with collector and solvers pool, MH followed by DAMH stages with a polynomial surrogate.
+- `template_experiment.py`: template to copy for a new experiment: collector and solvers pool, MH followed by DAMH stages with a polynomial surrogate; the alternatives (priors, surrogates, proposals) are in its comments.
 - `own_solver.py`: your own `Solver` subclass evaluated inside the samplers.
-- `neural_network_surrogate.py`: neural-network surrogate instead of the polynomial one.
-- `hamiltonian_neural_network_example.py`: Hamiltonian proposal on a neural-network surrogate, with an HTML report.
-- `sampling_diffusion_grf.py`: advanced workflow (pCN warm-up, Hamiltonian DAMH, held-out test data) on a diffusion problem with a Gaussian random field; needs MPI and FEniCSx (Docker).
-- `one_process_only.py`: one chain in one process without MPI and PyTorch (MH, then DAMH with a polynomial surrogate), with an HTML report; run with `python3 one_process_only.py`.
+- `neural_network_random_walk.py`: neural-network surrogate with a random-walk proposal.
+- `neural_network_hamiltonian.py`: the same problem with a Hamiltonian proposal on the neural-network surrogate.
+- `diffusion_grf.py`: advanced workflow (pCN warm-up, Hamiltonian DAMH, held-out test data) on a diffusion problem with a Gaussian random field; needs MPI and FEniCSx (Docker).
+- `without_mpi.py`: one chain in one process without MPI and PyTorch (MH, then DAMH with a polynomial surrogate), with an HTML report; run with `python3 without_mpi.py`.
 - `notebook_without_mpi.ipynb`: Jupyter notebook with one chain in the notebook kernel, no MPI and no PyTorch (MH, then DAMH with a polynomial surrogate), results and HTML report.
 - `notebook_with_mpi.ipynb`: Jupyter notebook that writes an MPI sampling script (neural-network surrogate, Hamiltonian proposals), launches it with `mpiexec` and loads the results.
-- `continue_sampling_example.py`: continuing a finished run with new stages.
-- `post_processing_with_html_report.py`: single-process sampling followed by plots and an HTML report.
+- `continue_sampling.py`: continuing a finished run with new stages.
+- `post_processing.py`: working with the results: posterior mean, covariance and effective sample size, own figures saved to files, the HTML report with own settings; runs without MPI.
 
 ## Documentation
 

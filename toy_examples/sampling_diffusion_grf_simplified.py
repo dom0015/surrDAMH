@@ -1,6 +1,6 @@
 import surrDAMH
 
-from grf_diffusion import Solver_diffusion_GRF
+from solver_examples.diffusion_grf_solver import Solver_diffusion_GRF
 
 
 # TODO: now, only solver_instance is tested, test also with solver_spec

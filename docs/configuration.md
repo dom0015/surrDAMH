@@ -1,159 +1,81 @@
 # `Configuration` reference
 
-`surrDAMH.Configuration` (`surrDAMH/configuration.py`), one instance constructed
-identically on every MPI rank — and checked: `Problem.run_sampling()` broadcasts rank 0's
-requested values of the fields in `POSTERIOR_AFFECTING_FIELDS` and every rank asserts
-equality, so a script that builds a different `Configuration` per rank aborts the job at
-start-up instead of sampling a different posterior per chain (finding 2.9;
-`modules/communication.py::check_configuration_consistency`). Fields that are not
-posterior-affecting are not compared. `__post_init__` derives the MPI
-role layout (`no_samplers`, `rank_collector`, `rank_solvers_pool`) from
-`MPI.COMM_WORLD`'s size and `use_collector`/`use_solvers_pool` — see
-[`running.md`](running.md) for the resulting process-count table.
+`surrDAMH.Configuration` holds the run-wide settings. Build it identically on every MPI rank
+(the same `Configuration(...)` call in the script every rank runs). `Problem.run_sampling()`
+compares the fields marked "yes" below across ranks and aborts the job at start-up if a rank
+differs. `use_collector` and `use_solvers_pool` decide the role of each rank; the process
+counts are in [`running.md`](running.md).
 
-## Problem and runs
+`no_parameters` and `no_observations` can be left at `None`: `surrDAMH.Problem` resolves them
+from `Problem(no_parameters=..., no_observations=...)`, a `Solver` instance, or the
+prior/likelihood dimension (`Problem.describe()` shows the source). A value given in
+`Configuration` must agree with the resolved one, else the run raises `ValueError`.
 
-`output_dir` is `Configuration`'s first field. `no_parameters`/`no_observations` are no
-longer required here: leave them `None` (the default) and `surrDAMH.Problem` resolves them
-from the solver/prior/likelihood instead (`Problem.describe()` prints the sizes and which
-source supplied each; see "Sizes" below). Give them explicitly only to pin a value or to
-catch a mismatch early — `Problem.run_sampling`/`run_sampling_local` call
-`Configuration.resolve_problem_sizes(...)` first thing, which raises `ValueError` if an
-explicit `Configuration` value disagrees with what `Problem` resolved.
+"Affects samples" = "yes" means the field can change the samples, the acceptance rate or the
+reproducibility of a run; `describe()` marks these fields with `*`.
 
-## Sizes: precedence and checks
-
-`no_parameters`, first source that supplies a value wins, and every source that is present
-must agree (else `ValueError` naming each source and its value):
-
-1. explicit `Problem(no_parameters=...)`;
-2. the solver instance's declared `no_parameters` (only if a `Solver` instance, not a
-   `SolverSpec`, was passed — a spec is not imported until the run starts);
-3. the prior's dimension (`PriorIndependentComponents.no_parameters`, `Normal`/
-   `StandardizedNormal.n`, `GaussianMixture.means.shape[1]`, `FromScipy`'s wrapped
-   `scipy_rv.dim`, or `dist.no_parameters`/`dist.dim` for anything else);
-4. otherwise `ValueError` naming the fix (`dim=` on the prior, a `Solver` instance, or
-   `no_parameters=`).
-
-`no_observations` follows the same order with the solver instance's `no_observations` and
-the likelihood's dimension in place of the prior's.
-
-A `Normal(mean=<scalar>, sd=...)` with no `dim=` is **dimension-free**: used alone it is
-1-D, but if `Problem` resolves a larger dimension from another source (typically a `Solver`
-instance) it broadcasts the prior/likelihood to that size instead of raising. A `SolverSpec`
-cannot supply this broadcast target (point 2 above), so with a `SolverSpec` give the prior/
-likelihood an explicit size instead — `dim=d`, or an array-valued `mean` whose length says
-it (`Normal(mean=[5.0], sd=1.0)`), or `Problem(no_observations=1)`.
-
-Two further checks guard the sizes at run time, not just at `Problem` construction: C2 (a
-solver-pool child's declared sizes must match `conf`, checked once at start-up, naming the
-`solver_id`) and C3 (every solver/evaluator return value must have shape
-`(no_observations,)`, checked once per stage).
-
-| Field | Type | Default | Meaning | Posterior-affecting? |
+| Field | Type | Default | Meaning | Affects samples |
 |---|---|---|---|---|
-| `output_dir` | `str` | required | Root directory for `sampling_output/`, `solver_output/`, `post_processing_output/`. First field. | no (output location only) |
-| `no_parameters` | `int\|None` | `None` | Dimension of the parameter space. `None` (recommended): resolved by `Problem` from the solver/prior — see "Sizes" above. Set explicitly only to pin or sanity-check a value. | affects shapes only |
-| `no_observations` | `int\|None` | `None` | Dimension of the observation space. Same resolution rule as `no_parameters`, from the solver/likelihood. | affects shapes only |
-| `use_solvers_pool` | `bool` | `True` | If `False`, each sampler runs the solver in-process instead of using spawned children. | no (topology only) |
-| `no_solvers` | `int` | `2` | Number of child solver processes spawned by the pool. | no (throughput only) |
-| `solver_maxprocs` | `int` | `1` | MPI processes per spawned solver. | no |
-| `use_collector` | `bool` | `True` | If `False`, no surrogate is *trained* during the run — an `Updater` only ever runs on the collector rank. **See "DAMH without a collector" below.** | yes, for any DAMH/Hamiltonian stage |
-| `save_snapshots_to_file` | `bool` | `False` | Write every proposal (accepted/rejected/prerejected) to `raw_data/*.csv`. | no (output only) |
-| `transform_before_saving` | `bool` | `True` | If `False`, `samples/*.csv` stores internal-space samples instead of `prior.transform`-ed ones. | no (output only) |
-| `transform_before_surrogate` | `bool` | `False` | If `False`, the surrogate is trained/evaluated on the internal (standardized, N(0, I)) parameters the chain works with; if `True`, on the physical parameters the solver receives. | **yes** |
-| `initial_sample_type` | `"lhs"\|"prior"\|"user_specified"\|"continued"` | `"prior"` | How the first sample of each chain is drawn. | **yes** — all four are reproducible: since G4 (2026-09-17) `"prior"`/`"user_specified"` draw from a per-chain `np.random.default_rng(10*no_stages*rank_world + 3)` (`surrDAMH.modules.seeds`) instead of the unseeded global NumPy RNG. A *user-supplied* `initial_samples_distribution` is only reproducible if its `rvs()` accepts the `generator` argument |
-| `initial_samples_distribution` | `Distribution\|None` | `None` | Source for `initial_sample_type="user_specified"`; drawn in the prior's INTERNAL (standardized) coordinates (2026-09-22). | yes, when used |
-| `continued_from_dir` | `str\|None` | `None` | Source run directory for `initial_sample_type="continued"`. | yes, when used |
-| `lhs_scale` | `float\|ndarray` | `1.0` | Spread of the LHS initial-sample design (`initial_sample_type="lhs"`), in the prior's INTERNAL (standardized) coordinates, i.e. prior standard deviations (2026-09-22). | yes, when used |
-| `stage_index_offset` | `int` | `0` | Set by `SamplingRun.continue_sampling`; leave at the default. Global index of this run's first stage in a lineage of continued runs (stage count of every earlier run); used in the stage directory names (`alg%04d_...`) and in the seeds. | **yes** |
-| `no_stages_lineage` | `int\|None` | `None` | Set by `SamplingRun.continue_sampling`; leave at the default. Total stage count of the lineage up to and including this run, used as `no_stages` in the seed formula (`surrDAMH.modules.seeds`); `None` = this run's own stage count. | **yes** |
-| `lineage_generation` | `int` | `0` | Set by `SamplingRun.continue_sampling`; leave at the default. Generation of this run in its lineage (0 = not a continuation); shifts every seed by `1_000_000 * lineage_generation` (`surrDAMH.modules.seeds`). | **yes** |
-| `seed_offset` | `int` | `0` | Non-negative integer added to every seed of the run (all per-stage streams of every chain, the initial-sample and the LHS seed), for repeated experiments; recorded as `seeds.seed_offset` in `run_manifest.json`. Offsets at least `10 * no_stages * no_samplers` apart (e.g. `100_000 * k`) give disjoint streams. A surrogate updater's own `seed` is not shifted. | **yes** |
-| `min_snapshots_initial` | `int` | `1` | Snapshots needed before the first surrogate is trained. | **yes**, for DAMH-SMU (changes retrain timing → accept/reject sequence) |
-| `min_snapshots_to_update` | `int` | `0` | Further snapshots needed before each retrain. `0` (default since 2026-09-23) = retrain whenever `Updater.needs_retraining(new)` says the surrogate would change: continuously for `NeuralNetworkUpdater`, only after new snapshots for the interpolating/least-squares updaters (they never refit identical data). | **yes**, for DAMH-SMU |
-| `max_collected_snapshots_per_loop` | `int` | `1000` | Collector-side batching cap per poll loop. | **yes** — controls exactly when the surrogate is (re)trained (`surrDAMH.configuration.POSTERIOR_AFFECTING_FIELDS`), hence the DAMH-SMU accept/reject sequence |
-| `max_sampler_isend_requests` | `int` | `100` | Size of the sampler→collector snapshot `isend` buffer. | no (performance) |
-| `use_surrogate_gradients` | `bool` | `True` | Whether Hamiltonian-family proposals may use surrogate autograd. | **yes** — may be silently forced to `False` by `Problem.run_sampling` if the surrogate/settings are incompatible; the *effective* value is recorded in `run_manifest.json` |
-| `paths_to_append` | `list[str]\|None` | `None` | Appended to `sys.path` in this process and in the spawned solver processes of the solvers pool; relative entries are taken against the launching working directory. | Not needed to locate the solver module (`SolverSpec` stores an absolute `solver_module_path`); use it for directories the solver module's own imports need. `PYTHONPATH` works as well |
-| `max_buffer_size` | `int` | `1 << 30` | Bytes pre-allocated for the collector→sampler evaluator `irecv` buffer. Lower it for a smaller memory footprint per sampler, or raise it for a large surrogate (e.g. a big NN); the collector checks the pickled evaluator's actual size against this every time it builds one and raises `RuntimeError` before sending if it would not fit (warns above half, 2026-09-18, finding 4.1). Only matters with `evaluator_transfer="mpi"`: in `"file"` mode the message is a small token and the size check is skipped. | no (performance/buffering) |
-| `evaluator_transfer` | `"mpi"\|"file"\|"mpi_pull"` | `"mpi"` | How the collector hands a new surrogate evaluator to the chains. `"mpi"`: the pickled evaluator is the MPI message. `"file"` (2026-11-18): each version is written once to a file in `evaluator_transfer_dir` and the same MPI message carries only a token naming it, so a large evaluator reaches a chain at its next poll instead of over many (with an in-process solver a chain polls once per outer iteration). Every rank must see the directory under the same path — see [`running.md`](running.md#evaluator-hand-over-through-a-file). This mode also keeps the newest evaluator in `<output_dir>/sampling_output/surrogate_evaluator.pkl`. `"mpi_pull"`: reserved, raises `NotImplementedError`. Any other value raises `ValueError`. | no (timing only: the chains receive the same object, earlier) |
-| `evaluator_transfer_dir` | `str\|None` | `None` | Base directory for the version files of `evaluator_transfer="file"`; each run works in its own `run_*` sub-directory (mode 0700) and removes it at the end. `None`: `<output_dir>/sampling_output/surrogate_versions`. On one node `/dev/shm/<dir>` keeps the files in memory. Ignored with `"mpi"` and with `use_collector=False`. | no |
-| `debug` | `bool` | `False` | Collector-side: print extra diagnostics. | no |
-| `torch_threads` | `int\|None` | `1` | Torch intra-op CPU thread count, set on every rank that has torch loaded (samplers evaluating the NN surrogate; the collector when it trains on CPU — irrelevant on GPU). `None` leaves torch's own default (all visible cores per process), which oversubscribes the node once more than one rank evaluates/trains the NN. Author decision 2026-09-18; see [`running.md`](running.md#torch-cpu-threads). | no (performance only) |
+| `output_dir` | `str` | required | Root directory of all outputs (`sampling_output/`, `solver_output/`, `post_processing_output/`). | no |
+| `no_parameters` | `int\|None` | `None` | Number of parameters; `None`: resolved by `Problem`. | yes |
+| `no_observations` | `int\|None` | `None` | Number of observations; `None`: resolved by `Problem`. | yes |
+| `use_solvers_pool` | `bool` | `True` | `True`: one rank runs a solvers pool that spawns `no_solvers` solver processes; needs `Problem(solver=SolverSpec(...))`. `False`: the solver runs inside every sampler process (`Solver` instance or `SolverSpec`). | no |
+| `no_solvers` | `int` | `2` | Number of spawned solver processes (pool only). | no |
+| `solver_maxprocs` | `int` | `1` | MPI processes per spawned solver (pool only). | no |
+| `use_collector` | `bool` | `True` | `True`: one rank (the collector) trains the surrogate during the run. `False`: no training; see "Runs without a collector" below. | yes |
+| `paths_to_append` | `list[str]\|None` | `None` | Directories appended to `sys.path` here and in the spawned solver processes, for modules the solver imports. `PYTHONPATH` works as well. | no |
+| `initial_sample_type` | `"lhs"\|"prior"\|"user_specified"\|"continued"` | `"prior"` | How the first sample of each chain is drawn. All types are seeded, i.e. reproducible. | yes |
+| `initial_samples_distribution` | `Distribution\|None` | `None` | Distribution of the first sample for `"user_specified"`, in the prior's internal (standardized) coordinates. Reproducible only if its `rvs()` accepts a `generator` argument. | yes |
+| `continued_from_dir` | `str\|None` | `None` | Output directory of an earlier run whose last samples start the chains, for `"continued"` (required then). | yes |
+| `lhs_scale` | `float\|ndarray` | `1.0` | Spread of the Latin-hypercube design for `"lhs"`, in prior standard deviations (internal coordinates). | yes |
+| `stage_index_offset` | `int` | `0` | Set by `SamplingRun.continue_sampling`; leave at the default. Global index of the first stage of a continued run (stage directory names, seeds). | yes |
+| `no_stages_lineage` | `int\|None` | `None` | Set by `SamplingRun.continue_sampling`; leave at the default. Total number of stages of all runs in a continuation lineage (seeds). | yes |
+| `lineage_generation` | `int` | `0` | Set by `SamplingRun.continue_sampling`; leave at the default. Generation of a continued run (shifts the seeds). | yes |
+| `seed_offset` | `int` | `0` | Non-negative integer added to every seed of the run, for repeated experiments; recorded in `run_manifest.json`. Offsets at least `10 * no_stages * no_samplers` apart (e.g. `100_000 * k`) give disjoint streams. Seeds passed elsewhere (e.g. a surrogate updater's `seed`) are not shifted. | yes |
+| `min_snapshots_initial` | `int` | `1` | Snapshots needed before the first surrogate is trained. | yes |
+| `min_snapshots_to_update` | `int` | `0` | New snapshots needed before each retraining. `0`: retrain whenever the updater says another pass would change the surrogate (the neural network trains continuously; polynomial, RBF and k-d-tree surrogates are refitted only after new snapshots). | yes |
+| `transform_before_surrogate` | `bool` | `False` | `False`: the surrogate works on the internal parameters of the chain; `True`: on the physical parameters the solver receives. | yes |
+| `use_surrogate_gradients` | `bool` | `True` | Allow Hamiltonian proposals to use surrogate gradients. Turned off with a warning if the surrogate has no gradients; the effective value is in `run_manifest.json`. | yes |
+| `save_snapshots_to_file` | `bool` | `False` | Write every proposal (accepted, rejected, pre-rejected) to `sampling_output/raw_data/<stage>/rank%04d.csv`. | no |
+| `transform_before_saving` | `bool` | `True` | `False`: `samples/*.csv` stores internal-space instead of physical parameters. | no |
+| `max_collected_snapshots_per_loop` | `int` | `1000` | Maximum number of snapshots the collector receives per loop; this also limits how often the surrogate is retrained. | yes |
+| `max_sampler_isend_requests` | `int` | `100` | Size of the sampler's buffer of pending snapshot sends to the collector. | no |
+| `max_buffer_size` | `int` | `1 << 30` | Bytes reserved on each sampler for receiving a surrogate (`evaluator_transfer="mpi"` only). The collector raises `RuntimeError` if a surrogate does not fit; raise it for a large network. | no |
+| `evaluator_transfer` | `"mpi"\|"file"\|"mpi_pull"` | `"mpi"` | How a new surrogate reaches the chains. `"mpi"`: as the MPI message. `"file"`: written once to `evaluator_transfer_dir`, the message carries only its name; faster for large surrogates, every rank must see the directory under the same path; also keeps the newest surrogate in `sampling_output/surrogate_evaluator.pkl`. `"mpi_pull"`: reserved, raises `NotImplementedError`. See [`running.md`](running.md#evaluator-hand-over-through-a-file). | no (timing only) |
+| `evaluator_transfer_dir` | `str\|None` | `None` | Directory for `"file"` transfer (a per-run subdirectory is created and removed at the end). `None`: `<output_dir>/sampling_output/surrogate_versions`. On one node `/dev/shm/...` keeps the files in memory. | no |
+| `torch_threads` | `int\|None` | `1` | Torch CPU threads per rank (neural-network surrogate). `None` keeps torch's default (all cores per process), which oversubscribes the node when several ranks use the network. See [`running.md`](running.md#torch-cpu-threads). | no |
+| `debug` | `bool` | `False` | Print extra diagnostics: the effective settings on rank 0 at start-up, the initial samples, stage hand-overs and the collector's surrogate updates. | no |
 
-Computed by `__post_init__`, not settable directly: `no_samplers`, `rank_collector`,
-`rank_solvers_pool`, `sampler_ranks`, `continued_samples` (loaded eagerly when
-`initial_sample_type="continued"`).
+Set by the library, not by the user: `no_samplers`, `rank_collector`, `rank_solvers_pool`,
+`sampler_ranks` (from the number of MPI processes) and `continued_samples` (loaded at run start
+for `"continued"`). For continuing a run use `SamplingRun.continue_sampling`
+([`running.md`](running.md#continuing-a-run)); it sets the initial-sample and lineage fields.
 
-See [`running.md`](running.md#continuing-a-run) for `SamplingRun.continue_sampling`, which sets
-`stage_index_offset`/`no_stages_lineage`/`lineage_generation` (and the initial-sample fields
-above) for you — a script calls it instead of setting any of these six fields by hand.
-
-### Fields set by `run_sampling_auto`/`run_sampling_local_auto`
-
-See [`running.md`](running.md#automatic-mode-2026-10-08) for the automatic mode
-(`surrDAMH.auto.plan_auto`, `Configuration._set_by_auto`). It may set, on the `conf` it is given:
-
-| Field | Rule |
-|---|---|
-| `initial_sample_type` | set to `"lhs"` **only if** left at the default `"prior"`; `"lhs"`/`"user_specified"`/`"continued"` given by the user are kept unchanged |
-| `use_surrogate_gradients` | set to `mode == "fast"`, whenever the plan uses a surrogate |
-| `min_snapshots_initial` | set to a size-dependent value (`max(1, min(10·d, n0·C // 2))` for an evaluation budget, `max(1, 10·d)` for a time budget) **only if** still at `Configuration`'s own default `1`; a value the user set explicitly is always kept (a note is added to the plan instead) |
-| `min_snapshots_to_update` | set to `max(20, 2·d)` **only if** still at the default `0`; otherwise kept, same rule as above |
-
-The rule is the same for all three size-dependent fields: **the user's own value always wins** —
-Auto only fills in a field the user left untouched, and the fields it actually changed are
-recorded in the manifest's `"auto"` entry (`conf_settings`, see `docs/outputs.md`) alongside a
-note for every field it left alone because the user had set it. `initial_sample_type` is the one
-exception with its own rule above (not "default vs. non-default" in general, since `"prior"` is
-itself the default it replaces).
+The automatic mode (experimental, [`running.md`](running.md#automatic-mode-experimental)) may set
+`initial_sample_type` (to `"lhs"`, only if left at `"prior"`), `use_surrogate_gradients`,
+`min_snapshots_initial` and `min_snapshots_to_update` (only if left at their defaults); the
+manifest's `"auto"` entry records what it changed.
 
 ### `Configuration.describe()` / `Stage.describe()`
 
-Both dataclasses have a `describe()` returning a short multi-line string of their
-**effective** settings — every field as `name=value`, with a trailing `*` on the ones
-marked "yes" in the table above (`surrDAMH.configuration.POSTERIOR_AFFECTING_FIELDS` and
-`surrDAMH.stages.POSTERIOR_AFFECTING_FIELDS`). `Problem.run_sampling()` prints the
-configuration plus one block per stage once on rank 0 before dispatching to the roles,
-and `run_sampling_local()` does the same; a three-stage run takes about 34 lines.
+Both return the effective settings as `name=value` lines, with `*` on the fields that affect
+the samples, after all automatic corrections (e.g. `surrogate_model_updates` resolved,
+`use_surrogate_gradients` turned off). `run_sampling_local()` prints them at start-up;
+`run_sampling()` prints them on rank 0 when `debug=True`.
 
-Values are shown *after* every silent correction, which is the point: `Stage.__post_init__`
-resolving `surrogate_model_updates` (`None` -> the stage type's default; `True` refused on an
-MH stage whose proposal needs no gradients), the
-default `max_evaluations=10` inserted when no stopping condition was given, and the
-`[effective] use_surrogate_gradients: requested=… , in effect=…` line that
-`Configuration.describe(use_surrogate_gradients_requested=…)` adds when
-`Problem.run_sampling` had to disable gradients for an incompatible surrogate. `Stage.describe()`
-also appends `[note]` lines naming fields that do not apply to the stage as configured
-(a proposal's `target_rate` etc. when the proposal is not adaptive — the ignored-setting class
-of bug that motivated this, finding G1).
+## Runs without a collector
 
-`tests/unit/test_describe.py` asserts that *every* dataclass field appears in the output, so
-a newly added field cannot stay invisible.
+Without a collector no surrogate is trained in an MPI run. Stages that need a surrogate
+(DAMH, or a `Hamiltonian` proposal) then need a fixed, already trained surrogate passed as
+`run_sampling(..., surrogate_evaluator=...)`; a `surrogate_updater` is ignored and the run
+stops with an `AssertionError`. MH-only stages work with any `use_collector`/`use_solvers_pool`.
 
-### Removed fields
+To run in a single process there are two ways; both need `use_collector=False` and
+`use_solvers_pool=False`:
 
-| Field | Removed | What to do |
-|---|---|---|
-| `pickled_observations` | 2026-09-17 (decision 5 / WS8) | Delete the argument; there is no replacement. Observations now always travel pickled together with their solver tag (`[observations, solver_tag]`, MPI tag = request counter) from the spawned solver child to the pool and on to the sampler, so a negative `solver_tag` is never used as an MPI tag. Passing the field raises `TypeError: Configuration.__init__() got an unexpected keyword argument 'pickled_observations'`. |
-
-## DAMH without a collector
-
-`use_collector=False` does not just mean "no surrogate model" — it forecloses DAMH-SMU
-entirely, because an `Updater` (surrogate training) only ever runs on the collector
-rank. Valid combinations:
-
-| Stages in the run | Valid `Configuration` | Notes |
-|---|---|---|
-| MH only | any `use_collector`/`use_solvers_pool` | no surrogate needed |
-| DAMH or a Hamiltonian-family proposal | `use_collector=True` + `surrogate_updater=` passed to `run_sampling`/`run_sampling_local` | surrogate retrains on the collector; DAMH-SMU available |
-| DAMH or a Hamiltonian-family proposal | `use_collector=False` + `surrogate_evaluator=` (a different `run_sampling`/`run_sampling_local` argument than `surrogate_updater`) | a fixed, pre-trained surrogate; **no retraining, no DAMH-SMU** |
-
-A DAMH/Hamiltonian stage with `use_collector=False` and no `surrogate_evaluator=` hits a
-bare `assert commEvaluator is not None` in `process_SAMPLER.py` with no diagnostic
-message — a common trap when flipping `use_collector`/`use_solvers_pool` to `False` "for
-a quick single-process run" while keeping DAMH stages. See `toy_examples/post_processing_with_html_report.py`
-(MH-only, both flags `False`) and `problem.run_sampling_local` (supports
-`surrogate_updater=` for in-process DAMH-SMU; `toy_examples/one_process_only.py`) for the two ways to actually run without a
-collector.
+- `Problem.run_sampling_local(conf, stages, surrogate_updater=... | surrogate_evaluator=...)`
+  runs one chain without MPI. It accepts a `surrogate_updater` and trains the surrogate in the
+  same process, so DAMH with surrogate updates works. Examples: `toy_examples/without_mpi.py`
+  (MH then DAMH), `toy_examples/post_processing.py` (MH only).
+- `Problem.run_sampling` started with `mpiexec -n 1`: one chain; MH stages work, DAMH and
+  Hamiltonian stages only with a fixed `surrogate_evaluator`.

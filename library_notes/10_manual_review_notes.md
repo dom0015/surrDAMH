@@ -2325,3 +2325,156 @@ complete; robust pre-rejects ~70 %, fast ~20 %; posterior means differ at the Mo
     example list (differs from README, names TSX files), internal import paths in
     `sampling_diffusion_grf.py`, `mpirun` in `own_solver.py`, TSX files not runnable (no mesh),
     `sampling_diffusion_grf_simplified.py` unfinished.
+
+44. **Example updates after the coverage check (2026-12-21, author decisions; uncommitted).**
+    (a) `toy_examples/neural_network_surrogate.py` rewritten in the current style (same problem as
+    `hamiltonian_neural_network_example.py`, no Hamiltonian): adaptive random-walk MH warm-up (burn-in) ->
+    DAMH with `RandomWalk(adaptive=False)` (carried covariance) while the network is trained -> DAMH with the
+    network fixed (`surrogate_model_updates=False, send_snapshots_to_collector=False`), `write_report`. The
+    old version (network (4,), L-BFGS, 50 evaluations per stage, manual post-processing) is gone; no example
+    uses the L-BFGS preset any more. Manual check: `mpiexec -n 4 python3 -m mpi4py neural_network_surrogate.py`
+    -> rc 0, 16 s, report written; summary: MH 661/3000 accepted, DAMH-SMU 1777 acc / 2723 rej / 21480 pre-rej,
+    DAMH 2890 / 1610 / 26756. Test: `tests/mpi/test_mpi_toy_example_hamiltonian_nn.py::test_neural_network_surrogate_example_runs`.
+    (b) `docs/README.md` example list = the README list (TSX files, `sampling_diffusion_grf_simplified.py`,
+    `with_simple_postprocessing.py`, `toy_example_hamilton.py` no longer listed; the files still exist);
+    README gains a line for `template_experiment.py`; `docs/writing_a_surrogate.md` no longer names examples
+    for the L-BFGS preset. (c) `sampling_diffusion_grf.py`: public imports (`surrDAMH.SurrogateRestart`,
+    `surrDAMH.TestData`, `surrDAMH.surrogates.NeuralNetworkUpdater`); `own_solver.py` header `mpiexec`.
+    (d) **Sampling change in the GRF example (author: "use the jitter"):** `integration_time_jitter=0.5` added
+    next to `integration_time=2.0`. One run each, time-limited stages, machine load not equal (the jitter run
+    shared the machine with a 24 s test run; its pCN stage also made fewer iterations), so only indicative:
+
+    | run | stage | accepted | sub-chain acc. rate | autocorr | CpUS |
+    |---|---|---|---|---|---|
+    | no jitter (2026-12-17) | DAMH tuned | 205174 | 0.800 | 1.025 | 0.820 |
+    | no jitter | DAMH fixed | 235904 | 0.809 | 0.984 | 0.796 |
+    | jitter 0.5 | DAMH tuned | 132163 | 0.800 | 0.933 | 0.746 |
+    | jitter 0.5 | DAMH fixed | 182113 | 0.808 | 0.902 | 0.728 |
+
+    Outputs in the session scratchpad (`examples_run/ex`, `grf_jitter`), not kept. No warnings (no trajectory
+    was capped). (e) `evaluator_transfer="file"` gives nothing in the toy examples: Hamiltonian NN example,
+    one run per mode, versions received per chain 244 / 320 (`"mpi"`) vs 200 / 280 (`"file"`), pickled
+    evaluator 8.4 kB (counted with a scratch wrapper of `MpiEvaluatorProvider.get_evaluator`); it matters for
+    large networks with an in-process solver under MPICH (item 28, note 43). Decision: only a comment in
+    `template_experiment.py`. (f) Open: the author's instructions for `template_experiment.py`; no
+    higher-dimensional Hamiltonian example without FEniCSx (decided: not now).
+    (g) 2026-12-21, `toy_examples/template_experiment.py` rewritten (author: proposals 1-7, linear model and
+    solvers pool kept, budget unchanged for now): header points to `run_sampling_local`/`one_process_only.py`;
+    prior `Normal(mean=0, sd=1, dim=2)`; warm-up `burn_in=True`; last stage also
+    `send_snapshots_to_collector=False`; commented alternatives for the prior, the surrogate (RBF, kd-tree,
+    network with `device="auto"`), the proposal (`RandomWalk()`, `adapt_shape=False`, `PCN`, `Mixture`,
+    `Block`, `Hamiltonian` with `integration_time` + jitter for the DAMH stages only) and
+    `evaluator_transfer="file"`; the stale notes (run_local, "prior not reproducible", library_notes
+    reference) removed. Base run: counts identical to the old template (MH 23/137; DAMH-SMU 160/0/356;
+    DAMH 160/0/324), 9-10 s with `mpiexec -n 4`. **Every commented alternative was switched on in a scratch
+    copy and run** (13 variants, rc 0): prior with `cov`, prior by components, file transfer, RBF, kd-tree,
+    network, adaptive walk, `adapt_shape=False`, pCN, Mixture, Block, Hamiltonian + network.
+    Findings: (i) `Hamiltonian` as the proposal of the FIRST stage raises "The first stage requires a
+    surrogate model" -> the template offers it only for the DAMH stages. (ii) At the budget of 80 the
+    network alternative is poor (DAMH-SMU 5 accepted / 155 rejected, DAMH 1 / 159; RuntimeWarning "invalid
+    value encountered in divide"); at 500/1000/1000 it works (1708 / 292 and 1974 / 26), run time 20 s; at
+    1000/2000/2000 25-30 s. (iii) Hamiltonian alternative: correct but slow (43 s at 80, 81 s at
+    500/1000/1000), and early in the step tuning the step drops to about 1e-3, so trajectories of T = 2 hit
+    `max_num_steps=1000` (RuntimeWarning "was shortened"); the carried step ends at 0.108. Not investigated
+    further. (iv) Every run of the template prints two RuntimeWarnings (pool mode has no live Solver on the
+    reporting rank; the polynomial updater has no gradients, `use_surrogate_gradients` disabled); at the
+    larger budgets the polynomial fit also prints scipy `LinAlgWarning: Ill-conditioned matrix`.
+    Test: `tests/mpi/test_mpi_toy_example_hamiltonian_nn.py::test_template_experiment_runs`.
+    (h) Example solvers (`toy_examples/solver_examples/`), all checked by evaluation + a 30-evaluation local MH
+    run: all work except `Solver_linela2exp_local_tag` (returns a random failure tag; the run fails when the
+    initial sample draws the failure). `Solver_linela2exp_MPI` works through the solvers pool
+    (`solver_maxprocs` 1 and 2, `mpiexec -n 2`), not inside a sampler (AssertionError). Used by no example of
+    the release list: `Nonlinear`/`SolverSpecExampleNonlinear` (its docstring says 4 parameters, it has 2),
+    `Solver_linela2exp_MPI`, `Solver_linela2exp_local_tag`, `SinProdGeneric`/`SolverSpecSinProdGeneric`,
+    `Generic`/`SolverSpecGeneric`, `Bimodal3D`, `AsymBimodal` (the last two only by the bimodal examples).
+    (i) 2026-12-21, author request: both notebooks moved from `Solver_illustrative_local` (bimodal posterior)
+    to `Solver_linela2exp_local` (loaded bar of two segments, parameters = log stiffnesses), prior N(0, I),
+    observation -0.07, noise sd 0.01; the bimodality notes are removed. Model: G = -(0.0375 e^{-p0} +
+    0.0125 e^{-p1}). Grid posterior (1201 x 1201 on [-6, 6]^2): one mode, mean (-0.122, -0.169), sd
+    (0.525, 0.914), correlation about -0.7 (a curved ridge). One run each: MPI notebook (2 chains, 6840
+    counted samples) mean (-0.120, -0.182), sd (0.521, 0.915); local notebook (1438 samples) mean
+    (-0.143, 0.050), sd (0.563, 1.031) (short chain). `tests/mpi/test_mpi_notebooks.py` passes.
+    (j) Naming check, nothing changed: `Hamiltonian(integrator=...)` has `"leapfrog"` (DEFAULT) and
+    `"dimension_robust"`; every example and Auto pass `"dimension_robust"` explicitly. The GRF paper draft
+    uses the same words ("dimension-robust integrator", splitting integrator of Beskos et al. 2011). A
+    rename would touch 12 lines in 4 library files, 41 lines in 12 test files, 7 release examples, 7 doc
+    lines, and the value stored in `run_manifest.json`. Open (author): keep the name; make
+    `"dimension_robust"` the default (changes the sample stream of runs that rely on the default).
+    (k) 2026-12-21, author decisions: template budget 500/1000/1000 (polynomial kept; run 10-11 s with
+    `mpiexec -n 4`; counts MH 86/914, DAMH-SMU 2000/0/4712, DAMH 2000/0/4952; the fixed step 0.5 gives only
+    8.6 % acceptance in the warm-up, left as is) + a commented `FromScipy` prior (run once: rc 0);
+    `typical_example.py` leaves the release (unlisted in README and `docs/README.md`; file kept on this
+    branch); unused example solvers are deleted only on the release branch (kept here): `Nonlinear`,
+    `SinProdGeneric`, `Generic`, `Solver_linela2exp_MPI`, `Solver_linela2exp_local_tag`, `Bimodal3D`,
+    `AsymBimodal` and their specs. Restyle of `minimal_example.py`, `own_solver.py`, `one_process_only.py`,
+    `continue_sampling_example.py`, `sampling_diffusion_grf.py`, `grf_diffusion.py` delegated (Sonnet agent;
+    result to be reviewed). (l) `post_processing_with_html_report.py` rewritten: `run_sampling_local` (runs
+    without MPI as its header says), report with own parameter names and stage choice, posterior mean /
+    covariance / effective sample size printed, own figures saved to PDF; banner prints removed. The four
+    stages' sample files are byte-identical to the old version (`run_sampling` with one process, prior by
+    components). Test `tests/unit/test_no_mpi.py::test_post_processing_example_runs_without_mpi`.
+    Pitfall seen: `Samples(no_parameters, output_dir)` built directly has NO selection, so its
+    `posterior_view()` contains every stage including burn-in ones (documented); `run.write_report()` and
+    `Samples(..., selection=True)` apply `selection.json`. (m) Open: renaming of the examples (proposal
+    given, no decision); default integrator (recommendation: keep `"leapfrog"` in 2.0.0: 88 test call
+    sites rely on the default, general for non-Gaussian priors; `"dimension_robust"` stays explicit in the
+    examples; an `"auto"` choice by prior type could come later).
+    (n) 2026-12-21, review of the restyle agent's diff: accepted; two fixes by me (header of
+    `minimal_example.py` said "2 samplers", the run has 1 sampler + 1 solvers pool; over-long last line of
+    the GRF example). Its verification: `minimal_example` and `one_process_only` sample files byte-identical
+    before/after; first MH stage of `own_solver` and `continue_sampling_example` byte-identical (DAMH stages
+    differ run to run, collector); GRF new version rc 0, 313 s. The GRF prior change
+    (`PriorIndependentComponents` of 20 normals -> `Normal(0, 1)`) was NOT compared against the old version.
+    (o) Renames (author approved): `one_process_only.py` -> `without_mpi.py`, `neural_network_surrogate.py` ->
+    `neural_network_random_walk.py`, `hamiltonian_neural_network_example.py` -> `neural_network_hamiltonian.py`,
+    `continue_sampling_example.py` -> `continue_sampling.py`, `post_processing_with_html_report.py` ->
+    `post_processing.py`, `sampling_diffusion_grf.py` -> `diffusion_grf.py`, `grf_diffusion.py` ->
+    `solver_examples/diffusion_grf_solver.py`, output directories renamed accordingly (`out_without_mpi`,
+    `out_neural_network_random_walk`, `out_neural_network_hamiltonian`, `out_post_processing`,
+    `out_diffusion_grf`), `tests/mpi/test_mpi_toy_example_hamiltonian_nn.py` -> `test_mpi_toy_examples.py`.
+    References updated in README, docs, tests, the examples, `sampling_diffusion_grf_simplified.py` (import).
+    NOT updated: the untracked scratch file `toy_examples/template_experiment_manual_test.py` still imports
+    `grf_diffusion` (it will fail), `pdf_reports/` texts and older notes name the old files. All nine
+    renamed/restyled examples run once from a scratch copy: rc 0, reports written.
+    (p) Docs (author: check everything, prefer shortening, current state only, no development history, AI
+    note in `docs/README.md`): `docs/README.md` rewritten by me; the other seven files reviewed by five agents
+    (brief in the session scratchpad), results reviewed below.
+
+45. **Documentation review for the release (2026-12-21, author request; uncommitted at the time of writing).**
+    All of `docs/` now describes the current state only (no dates, plan codes, references to these notes,
+    deleted names), shortened from 2139 to 1263 lines: `README.md` (by me; says "generated by AI"),
+    `running.md` 485 -> 225, `stages.md` 409 -> 266, `outputs.md` 580 -> 292, `configuration.md` 159 -> 81,
+    `concepts.md` 166 -> 123, `writing_a_solver.md` 132 -> 103, `writing_a_surrogate.md` 154 -> 121 (five
+    agents, one brief; every file's diff read by me; cross-links checked by script, one anchor fixed).
+    **Decision taken by me, to confirm:** the experimental options (exact step, audit, Polyak averaging,
+    error model, installation rules, Auto) are described in one or two sentences, marked "(experimental)",
+    with no convergence statements, already on `working_Kuba` (item 37 said: only on the release branch).
+    Checked by running: process-layout table for 1-4 ranks, no-MPI behaviour, every code sample of
+    `stages.md`, the output files and CSV headers of a local run, an MPI run with a network and a local
+    continuation, the multiplicity rule, single-rank `run_sampling` cases. Corrections of fact (examples):
+    `run_sampling()` prints `describe()` only with `debug=True`; the internal prior is N(0, I) only for
+    `Normal` and `PriorIndependentComponents`; the sub-chain always has exactly `subchain_length` steps;
+    `Block`/`Mixture` lists are required; a DAMH first stage without a surrogate raises (does not hang);
+    `PolynomialSklearnUpdater` also saves its state; `raw_data` does not depend on `save_to_file`;
+    `last_sample` is in internal coordinates; `carry_over/<stage>.npz` is written by every stage.
+    My fixes after the agents: the `field_builder`/`coords`/`measurement_points` note restored in
+    `writing_a_solver.md` (the agent had not found them in `core.py`); start-up log statement in `running.md`.
+    Statements kept without a run (from docstrings): listed in the agents' reports; main ones: tempered /
+    flattened Hamiltonian "posterior unchanged", `dimension_robust` acceptance vs dimension, columns that
+    appear only with experimental options, `surrogate_quality_test.csv`, file-transfer details.
+    **Code findings from the review (NOT fixed):**
+    (a) `core.py:560`: `check_tag_upper_bound(stages)` is indented inside the `elif ... _auto is not None`
+    branch, so the MPI-tag start-up diagnostic runs only in the automatic mode.
+    (b) `run_sampling` with `use_collector=False` ignores `surrogate_updater` silently; a DAMH/Hamiltonian
+    stage then fails at a bare `assert commEvaluator is not None` (`process_SAMPLER.py:166, 175`).
+    (c) User-visible messages contain internal references: `ValueError` texts "see note 30 §4", "note 32
+    §1.2" (`proposals.py:247, 253`), `RunFormatError` "author decision 6, 2026-09-17" (`run_data.py:162-178`),
+    the old-layout `selection.json` message (date).
+    (d) Stale comments/docstrings: `configuration.py:145-153` (`Stage.adaptive=True` on a Block), `RunData`
+    and `Samples.load_carry_over` ("carry_over is None for non-adaptive stages": every stage writes it),
+    docstrings of `stages.py`, `proposals.py`, `installation.py`, `proposal_builder.py`, `surrogates/parent.py`
+    full of plan codes and dates; `stages.py:87-96, 155-167` make exactness claims for experimental options.
+    (e) `subchain_stats` column `subchain_max_length` holds `Stage.subchain_length`; manifest key
+    `stage_counters` is written only by the local runner.
+    (f) Environment: the manifest records `surrdamh_version: "0.2.0"` (stale package metadata in
+    `/dolfinx-env`; `pip install -e .` fixes it; `setup.py` says 2.0.0).

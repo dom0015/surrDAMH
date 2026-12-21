@@ -13,6 +13,7 @@ A ``"no_library"`` case is skipped if this mpi4py ignores ``MPI4PY_LIBMPI`` and 
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -113,9 +114,9 @@ def test_local_run_without_mpi(tmp_path, mode):
 
 
 @pytest.mark.parametrize("mode", ["missing", "no_library"])
-def test_one_process_only_example_runs_without_mpi(tmp_path, mode):
-    """``toy_examples/one_process_only.py`` runs without MPI; its output goes to cwd (``tmp_path``)."""
-    script = TOY_EXAMPLES / "one_process_only.py"
+def test_without_mpi_example_runs(tmp_path, mode):
+    """``toy_examples/without_mpi.py`` runs without MPI; its output goes to cwd (``tmp_path``)."""
+    script = TOY_EXAMPLES / "without_mpi.py"
     result = _run_driver(tmp_path, mode, f"""
         import runpy
         runpy.run_path({str(script)!r}, run_name="__main__")
@@ -123,6 +124,24 @@ def test_one_process_only_example_runs_without_mpi(tmp_path, mode):
 
     assert "Stage alg0000_MH finished" in result.stdout
     assert "Stage alg0001_DAMH-SMU finished" in result.stdout
-    samples = tmp_path / "out_one_process_only" / "sampling_output" / "samples"
+    samples = tmp_path / "out_without_mpi" / "sampling_output" / "samples"
     assert (samples / "alg0001_DAMH-SMU" / "rank0000.csv").is_file()
-    assert (tmp_path / "out_one_process_only" / "post_processing_output" / "report_extended.html").is_file()
+    assert (tmp_path / "out_without_mpi" / "post_processing_output" / "report_extended.html").is_file()
+
+
+def test_post_processing_example_runs_without_mpi(tmp_path):
+    """``toy_examples/post_processing.py``: local sampling, report, numbers and own figures."""
+    script = TOY_EXAMPLES / "post_processing.py"
+    # its SolverSpec names the solver file relative to the working directory
+    shutil.copytree(TOY_EXAMPLES / "solver_examples", tmp_path / "solver_examples",
+                    ignore=shutil.ignore_patterns("__pycache__", "out_*"))
+    result = _run_driver(tmp_path, "missing", f"""
+        import runpy
+        runpy.run_path({str(script)!r}, run_name="__main__")
+        """, extra_path=str(TOY_EXAMPLES))
+
+    assert "posterior mean:" in result.stdout and "effective sample size per parameter:" in result.stdout
+    output = tmp_path / "out_post_processing" / "post_processing_output"
+    for name in ("report_extended.html", "summary.csv", "histograms.pdf", "chains0.pdf", "averages3.pdf",
+                 "hist_observations.pdf"):
+        assert (output / name).is_file(), name

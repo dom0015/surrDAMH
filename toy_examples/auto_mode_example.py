@@ -8,7 +8,7 @@ mpiexec -n 3 python3 -m mpi4py auto_mode_example.py
 (2 samplers + 1 collector: use_solvers_pool=False, use_collector=True, so the solver runs
 in-process on every sampler and the one remaining rank trains the surrogate.)
 
-Demonstrates ``Problem.run_sampling_auto`` (``docs/running.md#automatic-mode-2026-10-08``):
+Demonstrates ``Problem.run_sampling_auto`` (``docs/running.md#automatic-mode-experimental``):
 instead of writing an explicit stage list, a budget of exact model evaluations and a mode
 ("robust"/"fast") are turned into a warm-up + DAMH-SMU chunk layout and a default neural-network
 surrogate (``surrDAMH.auto.plan_auto``). The proposals adapt during the counted chunks, so
@@ -27,7 +27,7 @@ import surrDAMH
 from surrDAMH.solvers import Solver
 
 
-# same toy forward model as toy_examples/own_solver.py / continue_sampling_example.py
+# same toy forward model as toy_examples/own_solver.py / continue_sampling.py
 class Own_solver(Solver):
     def __init__(self, solver_id: int = 0, output_dir: str | None = None) -> None:
         self.no_parameters = 2

@@ -4,7 +4,7 @@
 """
 Advanced workflow (pCN warm-up -> DAMH with a Hamiltonian proposal on a minibatch-trained
 MLP surrogate, held-out test data, surrogate restart, extended HTML report) on the trivial
-2-parameter solver. This is ``sampling_diffusion_grf.py`` with the FEniCSx forward model
+2-parameter solver. This is ``diffusion_grf.py`` with the FEniCSx forward model
 replaced by a toy one, so the same workflow can be smoke-tested without dolfinx.
 
 Run with (replace 4 with required number of MPI processes):

@@ -1,29 +1,24 @@
-# FORWARD MODEL: 
-# What parameters should be chosen:
-# 1. Grid resolution (nx, ny): Higher resolution provides more detail but increases computational cost.
-# 2. Covariance function type and parameters (length_scale, sigma, nu): These control the smoothness and variability of the random field.
-# 3. Positive transformation factor: This affects the range of the diffusion coefficient and can influence the solution behavior.
-# Solve -div(k grad(u)) = 1 with Dirichlet data on the vertical boundaries.
-
+"""
+Forward model: 2-D stationary diffusion equation -div(k grad(u)) = f with a Gaussian-random-field coefficient k,
+solved with FEniCSx/dolfinx. Used by toy_examples/diffusion_grf.py.
+"""
+import time
 from typing import Literal
 
-from surrDAMH.solvers import Solver
+import matplotlib.pyplot as plt
 import numpy as np
 import numpy.typing as npt
-import time
-import matplotlib.pyplot as plt
-
 from mpi4py import MPI
-# use fenics to solve a 2d stationary diffusion equation
+from scipy.special import gamma, kv
+
 import dolfinx as dfx
-# use regular grid for the mesh
-from dolfinx.mesh import create_rectangle
-from dolfinx.fem import Function
-from dolfinx.fem import Constant, dirichletbc, locate_dofs_geometrical
-from dolfinx.fem.petsc import LinearProblem
-from ufl import TestFunction, TrialFunction, dx, grad, inner
 from dolfinx import geometry
-from scipy.special import kv, gamma
+from dolfinx.fem import Constant, Function, dirichletbc, locate_dofs_geometrical
+from dolfinx.fem.petsc import LinearProblem
+from dolfinx.mesh import create_rectangle
+from ufl import TestFunction, TrialFunction, dx, grad, inner
+
+from surrDAMH.solvers import Solver
 
 
 class Solver_diffusion_GRF(Solver):

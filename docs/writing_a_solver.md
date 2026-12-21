@@ -1,132 +1,106 @@
 # Writing a solver
 
 A solver wraps the forward model `G`: parameters in, observations out. Subclass
-`surrDAMH.solvers.Solver`.
+`surrDAMH.Solver` (the same class as `surrDAMH.solvers.Solver`).
 
 ## The `Solver` contract
 
 ```python
-class MySolver(surrDAMH.solvers.Solver):
-    def __init__(self, solver_id=0, output_dir=None, **your_params):
-        super().__init__(solver_id, output_dir, no_parameters=..., no_observations=...)
+class MySolver(surrDAMH.Solver):
+    def __init__(self, solver_id=0, output_dir=None, my_option=1.0):
+        super().__init__(solver_id, output_dir, no_parameters=3, no_observations=2)
         ...
     def get_observations(self):
         ...  # run the model on self.parameters, return an (no_observations,) array
 ```
 
-`set_parameters` has a working default since 2026-09-21: it stores the array in
-`self.parameters` and raises `ValueError` if its size differs from `no_parameters` (when
-that attribute is set). Override it only if the model needs the parameters in another form.
-`no_parameters`/`no_observations` are *declared* on `Solver` as `int` but not assigned, so a
-type checker (Pylance/pyright) knows every solver has them as plain `int` —
-`surrDAMH.Problem(prior, likelihood, solver=my_solver)` type-checks and, at run time, reads
-these two attributes off `my_solver` to resolve `no_parameters`/`no_observations` for the
-whole run (see `docs/configuration.md`'s "Sizes" section) if nothing else pins them first. Set
-them via `super().__init__(...)` or by plain assignment — **always declare both**, since a
-solver that sets neither raises `AttributeError` at the attribute the first time anything
-reads it (instead of silently reporting `None`), and `Problem` then has one less source to
-resolve the sizes from. A `SolverSpec` cannot be inspected this way (point 2 of the "Sizes"
-precedence list does not apply to it — it is not imported until the run starts), so a script
-that passes a `SolverSpec` needs the prior/likelihood (or an explicit `no_parameters=`/
-`no_observations=`) to supply the sizes instead.
+- `__init__(solver_id, output_dir, no_parameters, no_observations)`: `solver_id`
+  identifies the instance (rank of the spawned child, or of the sampler running it
+  locally). Key scratch files by it: several instances run concurrently. `output_dir` is
+  created the first time `self.output_dir` is read. Keep both keyword arguments in your own
+  `__init__`; the library passes them when it builds the solver from a `SolverSpec`.
+- `no_parameters`, `no_observations`: declare both, via `super().__init__(...)` or by
+  assignment. `Problem` reads them from a solver instance to resolve the sizes of the run
+  (see `docs/configuration.md`, "Sizes"). They must agree with the prior and the
+  likelihood.
+- `set_parameters(parameters)`: the default stores the array in `self.parameters` and raises
+  `ValueError` if its size differs from `no_parameters`. Override it only if the model needs
+  the parameters in another form.
+- `get_observations()`: returns an array of shape `(no_observations,)`. The shape is
+  checked on the first evaluation of each stage and a mismatch raises `ValueError`.
 
-- `__init__(solver_id, output_dir, **kwargs)`: `solver_id` identifies this instance
-  (e.g. the spawned child's rank, or the sampler rank running it locally) — key any
-  scratch files by it if you write to disk, since the same class may be instantiated
-  concurrently by several processes. `output_dir`, if given, is created the first time you read `self.output_dir` (2026-09-22; it used to be created eagerly, leaving an empty directory per solver that never wrote anything).
-- `set_parameters(parameters)` / `get_observations() -> (no_observations,)`: the two-step
-  contract; `__call__` and `set_parameters_and_get_observations` compose them. A solver
-  instance is called repeatedly with different parameters — it must not depend on
-  anything from a previous call beyond what `set_parameters` just set.
-- `solver_tag`: a model that can fail may return `(observations, tag)` from
-  `get_observations()` instead of the bare array; the tuple is detected automatically
-  (the former `Configuration.solver_returns_tag` flag was removed on 2026-09-21). `tag < 0`
-  marks a failed solve (the solvers pool then substitutes zeros and forwards the negative tag).
-  `tag = -2` is **reserved by the library** and must not be returned by a solver: it
-  marks a proposal that was not finite and therefore never reached the solver at all
-  (`surrDAMH.modules.algorithms.SOLVER_TAG_NONFINITE_PROPOSAL`, 2026-09-20). Like any
-  negative tag it yields `log_likelihood = -inf` and keeps the sample out of the
-  surrogate training data.
-- `visualize_solution(show=False) -> list[(figure, axes)]`: optional, called by
-  `SamplingRun.write_report()` on the best-fit sample; default returns `[]`.
-- Optional duck-typed attributes (checked with `hasattr`, not required): `par_names`
-  (parameter names, used in the HTML report), `field_builder`/`coords`/
-  `measurement_points` (all three together enable the report's posterior-field-statistics
-  section).
+The parameters are in physical space (after `prior.transform`, see `docs/concepts.md`). One
+instance is called many times; it must not depend on anything from a previous call except
+what `set_parameters` stored.
 
-`parameters` received by `set_parameters` are already in PHYSICAL space (post
-`prior.transform`, see `docs/concepts.md`) — a solver never sees internal-space samples.
+**Failures.** A model that can fail may return `(observations, tag)` from
+`get_observations()`. `tag < 0` marks a failed solve: the log-likelihood is `-inf`, the
+sample is kept out of the surrogate training data, and (in a solvers pool) zeros are
+passed on as observations. Do not use `tag = -2`; the library uses it for non-finite
+proposals that never reach the solver.
 
-## `SolverSpec`: constructing a solver out-of-process
+**Optional extras** for `SamplingRun.write_report()`: `visualize_solution(show=False)`
+returns a list of matplotlib `(figure, axes)` pairs for the best-fit sample (default: none);
+a `par_names` attribute gives parameter names; a solver of a spatial field that has the attributes
+`field_builder`, `coords` and `measurement_points` (see
+`toy_examples/solver_examples/diffusion_grf_solver.py`) adds the posterior mean and standard deviation of
+the field to the report. These need a `Solver` instance, i.e. `use_solvers_pool=False`.
+
+## Where the solver runs
+
+| `Configuration` | The solver runs | `Problem(solver=...)` |
+|---|---|---|
+| `use_solvers_pool=False` | inside every sampler process | a `Solver` instance or a `SolverSpec` |
+| `use_solvers_pool=True` (default) | in `no_solvers` processes spawned by one pool rank, each on `solver_maxprocs` MPI processes | a `SolverSpec` |
+
+Defaults: `no_solvers=2`, `solver_maxprocs=1`. The process-count table is in
+`docs/running.md`. The pool rank only routes requests; each child builds its solver once.
+Without the pool every sampler rank builds its own instance, so keep the constructor
+deterministic (seed any random data).
+
+## `SolverSpec`
+
+A `SolverSpec` tells a spawned process how to build the solver:
 
 ```python
-solver_spec = surrDAMH.solver_specification.SolverSpec(
-    solver_module_path="/absolute/path/to/my_solver.py",
-    solver_module_name="my_solver",
+solver_spec = surrDAMH.SolverSpec(
+    solver_module_path="my_solver.py",     # file defining the class
+    solver_module_name="my_solver",        # name the module is imported under
     solver_class_name="MySolver",
-    solver_parameters={"some_kwarg": 1.0},
+    solver_parameters={"my_option": 1.0},  # keyword arguments of the constructor
 )
 ```
 
-`get_solver_from_spec` imports `solver_module_path` fresh with
-`importlib.util.spec_from_file_location` and instantiates
-`solver_class_name(**solver_parameters, solver_id=..., output_dir=...)`. Required
-whenever `Configuration.use_solvers_pool=True` (the pool rank loads the class once per
-spawned child); optional when `use_solvers_pool=False` (an already-built `Solver`
-instance passed as `Problem(..., solver=my_solver)` also works there).
+The child calls `MySolver(**solver_parameters, solver_id=..., output_dir=...)`; do not put
+`solver_id` or `output_dir` into `solver_parameters`. A relative path is made absolute
+when the spec is created, so create the spec before any `os.chdir`.
 
-**`solver_module_path` is stored absolute.** Since WS5 (2026-09-17), `SolverSpec`
-resolves a relative path with `os.path.abspath` in `__post_init__`
-(`SolverSpec.resolve_module_path()`, called again by `Problem.__init__` so that
-subclasses defining their own `__init__` are covered too). The resolution happens on the
-**launching rank, at construction time**, so what the solvers pool broadcasts to its
-spawned children is always an absolute path. A relative path like
-`"solver_examples/solver_examples.py"` (what the `toy_examples` specs use, hence the
-documented `cd toy_examples/` step) is therefore resolved against the working directory
-of the process that builds the spec — build the spec before any `os.chdir`.
+The sampling script itself can hold the class only if everything else in it is under
+`if __name__ == "__main__":` (the file is imported afresh in every child).
 
-**What a spawned child can import.** A child is started as `python process_CHILD.py`
-and does not inherit the parent's `sys.path`; in particular the directory of your driver
-script is not on it. The library therefore takes care of three things:
+**Imports in the child.** A child does not inherit the launcher's `sys.path`. If your solver
+module imports code from another directory, list it in `Configuration.paths_to_append`
+(applied in the children too) or put it on `PYTHONPATH`. Objects of your own classes inside
+`solver_parameters` are unpickled before `paths_to_append` is applied, so their module must
+be on `PYTHONPATH`. A failed import stops the child with a `ModuleNotFoundError` that names
+the module, the solver file and the searched `sys.path`.
 
-- the child receives a plain `SolverSpec` with the four fields above, even if you pass a
-  subclass (such as the `toy_examples` `SolverSpecExample*` classes), so the module that
-  defines the subclass need not be importable in the child;
-- the library's own package directory is removed from the child's `sys.path`, so a local
-  module named like a library module (`solvers`, `core`, `stages`, ...) is not shadowed by
-  the library file;
-- `Configuration.paths_to_append` is applied in the child as well, each entry made
-  absolute against the launching working directory.
+With the pool, every child reports its declared sizes at start-up; a mismatch with the
+configuration aborts the run with a `ValueError`.
 
-So if your *solver module* imports local code from another directory, list that directory
-in `paths_to_append` (or put it on `PYTHONPATH`, which children inherit). If the import
-still fails, the child stops with a `ModuleNotFoundError` naming the missing module, the
-solver file and the `sys.path` it searched. One case remains outside the library's reach:
-objects of your own classes inside `solver_parameters` are unpickled before
-`paths_to_append` is applied, so their module must be on `PYTHONPATH`.
+## Synthetic data
 
-## How the pool spawns children
+`calculate_artificial_observations(parameters, solver_instance=...)` (or `solver_spec=...`)
+returns the model's observations as a flat array, to build a likelihood from:
 
-With `use_solvers_pool=True`, the rank at `Configuration.rank_solvers_pool` spawns
-`no_solvers` children via `MPI.COMM_SELF.Spawn(sys.executable, [process_CHILD.py,
-solver_id, output_dir], maxprocs=solver_maxprocs)` and broadcasts `[conf, solver_spec]`
-(as the child-safe copies described above) to each; every child then loops: receive parameters, call
-`solver.set_parameters`/`get_observations`, send the result back, until it receives the
-terminate signal. The pool rank itself never calls the solver directly — it only routes
-requests from sampler ranks to whichever child is free. See `docs/running.md` for the
-resulting process-count table and `library_notes/00_overview.md` §7 for the full
-request/response protocol.
+```python
+observations = surrDAMH.solvers.calculate_artificial_observations(
+    solver_instance=my_solver, parameters=[-2, 2])
+likelihood = surrDAMH.distributions.Normal(mean=observations, sd=1.0)
+```
 
-## Two checks that catch a mis-declared solver
+## Examples
 
-- **Start-up (solver-pool only):** every spawned child gathers its own declared
-  `(no_parameters, no_observations)` (`None` if the solver sets neither attribute) to the
-  pool rank, which compares them against the resolved `Configuration` values and aborts the
-  job with a `ValueError` naming the `solver_id` and both sets of values on a mismatch. A
-  solver that declares neither attribute only gets a printed warning, not an error — declare
-  both if you want the mismatch caught here rather than at first evaluation.
-- **First evaluation (every run):** the first time a solver (in-process, spawned child, or
-  `Stage.use_only_surrogate=True`) returns observations, their shape is checked against
-  `(no_observations,)`; a mismatch raises `ValueError` naming the solver class and the two
-  shapes. Checked once per stage, not every call, to keep the per-evaluation overhead at
-  zero.
+- `toy_examples/own_solver.py`: a `Solver` subclass evaluated inside the samplers.
+- `toy_examples/template_experiment.py`: a `SolverSpec` with the solvers pool.
+- `toy_examples/solver_examples/`: example solvers and their specs.

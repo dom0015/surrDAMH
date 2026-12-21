@@ -26,7 +26,7 @@ The two rules below make the installed surrogate satisfy diminishing adaptation:
   ``polyak_averaging=True`` keeps the network in use at the stage start in that mean (weight
   ``1/k``) and stays as it is.
 
-Semantics in the sampler: ``docs/stages.md``, "Installation rules (2026-10-23)".
+Semantics in the sampler: ``docs/stages.md``, "Installation rules".
 """
 
 from __future__ import annotations

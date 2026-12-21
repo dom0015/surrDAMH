@@ -120,18 +120,18 @@ def test_import_and_local_polynomial_run_without_torch(tmp_path):
 
 
 @pytest.mark.unit
-def test_one_process_only_example_runs_without_torch_and_mpi4py(tmp_path):
+def test_without_mpi_example_runs_without_torch_and_mpi4py(tmp_path):
     """The minimal-install demo (requirements-minimal.txt): no torch, no mpi4py."""
-    script = TOY_EXAMPLES / "one_process_only.py"
+    script = TOY_EXAMPLES / "without_mpi.py"
     result = _run_python(tmp_path, f"""
         import runpy
         runpy.run_path({str(script)!r}, run_name="__main__")
         assert sys.modules["torch"] is None and sys.modules["mpi4py"] is None
         """, block=("torch", "mpi4py"), extra_path=str(TOY_EXAMPLES))
     assert "Stage alg0001_DAMH-SMU finished" in result.stdout
-    samples = tmp_path / "out_one_process_only" / "sampling_output" / "samples"
+    samples = tmp_path / "out_without_mpi" / "sampling_output" / "samples"
     assert (samples / "alg0001_DAMH-SMU" / "rank0000.csv").is_file()
-    assert (tmp_path / "out_one_process_only" / "post_processing_output" / "report_extended.html").is_file()
+    assert (tmp_path / "out_without_mpi" / "post_processing_output" / "report_extended.html").is_file()
 
 
 @pytest.mark.unit
