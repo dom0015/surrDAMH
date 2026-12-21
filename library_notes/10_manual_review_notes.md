@@ -2590,3 +2590,11 @@ complete; robust pre-rejects ~70 %, fast ~20 %; posterior means differ at the Mo
     `pyproject.toml` (metadata stay in `setup.py`) and a test in `tests/unit/test_install_files.py`.
     Consequence: the build is isolated, so `pip install -e .` downloads setuptools (needs network; pip >= 25.3
     does this anyway).
+    **Author's run of the examples in that container:** `without_mpi.py` ran (remark: the start-up print of
+    the configuration is long; `run_sampling_local` prints `describe()` always, `run_sampling` only with
+    `debug=True`: inconsistency, decision open). `template_experiment.py` printed many scipy `LinAlgWarning:
+    Ill-conditioned matrix` lines: the polynomial of degree 5 on snapshots concentrated in the narrow
+    posterior (already seen in item 44 (g)(iv) when the budget was raised, and not fixed then: my omission).
+    Reproduced here: 364 warning lines with `max_degree=5`, 0 with 3 or 2, and the sample files of all three
+    stages are byte-identical between `max_degree=5` and `max_degree=3` (the model is linear). Template
+    changed to `max_degree=3`.

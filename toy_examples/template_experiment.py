@@ -48,7 +48,7 @@ conf = surrDAMH.Configuration(
 
 # --- 5. surrogate model -------------------------------------------------------
 updater = surrDAMH.surrogates.PolynomialSklearnUpdater(no_parameters=no_parameters, no_observations=no_observations,
-                                                       max_degree=5)
+                                                       max_degree=3)   # the degree grows with the data, up to this
 # updater = surrDAMH.surrogates.RBFInterpolationUpdater(no_parameters=no_parameters, no_observations=no_observations)
 # updater = surrDAMH.surrogates.KDTreeUpdater(no_parameters=no_parameters, no_observations=no_observations,
 #                                             no_nearest_neighbors=5)
