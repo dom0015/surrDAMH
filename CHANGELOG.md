@@ -2148,7 +2148,11 @@ earlier per-workstream layout; no entry's substance changed, only its grouping.
   before); the other examples got one common style (same samples; `own_solver.py` now ends with the HTML
   report and its warm-up is burn-in). New Jupyter notebooks `notebook_without_mpi.ipynb` and
   `notebook_with_mpi.ipynb` (elastic-bar model with a unimodal posterior), executed by
-  `tests/mpi/test_mpi_notebooks.py`. No longer listed in README/docs (files kept on the development branch):
+  `tests/mpi/test_mpi_notebooks.py`.
+  `neural_network_hamiltonian.py` (2026-12-22, **its samples change**): mixture of a Hamiltonian component
+  and a flattened-likelihood one (`likelihood_weight=0.05`, probability 0.3), 20 steps per trajectory, counted
+  stage with the step and the network fixed; the chains now move between the two regions of the posterior.
+  No longer listed in README/docs (files kept on the development branch):
   `typical_example.py`, `with_simple_postprocessing.py`, `toy_example_hamilton.py`, the TSX files,
   `sampling_diffusion_grf_simplified.py`. Review items 41–42, 44.
 - **Docker environment** (2026-12-17): `.devcontainer/Dockerfile` has `ARG TORCH=gpu|cpu` (default `gpu`);

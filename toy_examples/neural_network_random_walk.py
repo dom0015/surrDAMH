@@ -4,7 +4,8 @@ Neural-network surrogate with a random-walk proposal, with an HTML report. Run w
     mpiexec -n 4 python3 -m mpi4py neural_network_random_walk.py
 (3 samplers + 1 collector that trains the network; the solver runs inside the samplers.)
 Stages: MH warm-up (burn-in) -> DAMH while the network is still being trained -> DAMH with the network fixed.
-The same problem with a Hamiltonian proposal: neural_network_hamiltonian.py.
+The posterior of this problem has two separate regions and a random-walk chain rarely moves between them;
+neural_network_hamiltonian.py samples the same problem with proposals that do.
 """
 from solver_examples.solver_examples import Solver_illustrative_local
 

@@ -2,7 +2,8 @@
 # -*- coding: utf-8 -*-
 """
 Smoke tests of the MPI toy examples. ``toy_examples/neural_network_hamiltonian.py`` (neural-network surrogate,
-MH warm-up, DAMH with a tuned Hamiltonian step, DAMH with that step fixed, HTML report).
+MH warm-up, DAMH with a mixture of two Hamiltonian components and a tuned step, DAMH with the step and the
+network fixed, HTML report).
 
 The example file itself is run under MPI (3 ranks) from a copy in ``tmp_path``: only the output
 directory and the evaluation budgets are replaced by short ones, and ``solver_examples`` is
@@ -46,7 +47,7 @@ def test_neural_network_hamiltonian_runs(tmp_path, run_mpi):
     assert not result.timed_out, result.describe()
     assert result.returncode == 0, result.describe()
     output_dir = tmp_path / "result"
-    for stage in ("alg0000_MH-adaptive", "alg0001_DAMH-SMU", "alg0002_DAMH-SMU"):
+    for stage in ("alg0000_MH-adaptive", "alg0001_DAMH-SMU", "alg0002_DAMH"):  # last stage: network fixed
         files = stage_sample_files(output_dir, stage)
         assert [f.name for f in files] == ["rank0000.csv", "rank0001.csv"], stage + "\n" + result.describe()
         assert all(f.stat().st_size > 0 for f in files), stage + "\n" + result.describe()

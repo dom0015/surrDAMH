@@ -110,7 +110,7 @@ where SurrDAMH is installed as its kernel.
 - `template_experiment.py`: template to copy for a new experiment: collector and solvers pool, MH followed by DAMH stages with a polynomial surrogate; the alternatives (priors, surrogates, proposals) are in its comments.
 - `own_solver.py`: your own `Solver` subclass evaluated inside the samplers.
 - `neural_network_random_walk.py`: neural-network surrogate with a random-walk proposal.
-- `neural_network_hamiltonian.py`: the same problem with a Hamiltonian proposal on the neural-network surrogate.
+- `neural_network_hamiltonian.py`: the same problem with Hamiltonian proposals on the neural-network surrogate; a second component with a flattened likelihood moves between the two separate regions of this posterior.
 - `diffusion_grf.py`: advanced workflow (pCN warm-up, Hamiltonian DAMH, held-out test data) on a diffusion problem with a Gaussian random field; needs MPI and FEniCSx (Docker).
 - `without_mpi.py`: one chain in one process without MPI and PyTorch (MH, then DAMH with a polynomial surrogate), with an HTML report; run with `python3 without_mpi.py`.
 - `notebook_without_mpi.ipynb`: Jupyter notebook with one chain in the notebook kernel, no MPI and no PyTorch (MH, then DAMH with a polynomial surrogate), results and HTML report.

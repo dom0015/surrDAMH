@@ -2604,3 +2604,37 @@ complete; robust pre-rejects ~70 %, fast ~20 %; posterior means differ at the Mo
     lines besides the progress line (before: about 45). Docs (`running.md`, `configuration.md`, `stages.md`)
     and the docstring of `debug` updated. Tests: default 1099 passed before the new test, +2 new
     (`test_run_sampling_local_prints_the_settings_only_in_debug_mode`), MPI 89, pinned 13.
+
+51. **`neural_network_hamiltonian.py` now moves between the two regions of its posterior (2026-12-22, author
+    request: "the most universal option of the earlier tests, if possible not breaking ergodicity").**
+    Geometry (grid 1001 x 1001 on [-5, 5]^2): the 99.9 % highest-density set has two connected components,
+    a left one around (-1.79, 0.18) with mass 0.301 and a right banana around (1.40, -0.78) with mass 0.698;
+    the sign of parameter 0 does NOT separate them (earlier "P(par0 > 0)" statements were a poor indicator).
+    Runs of this session, `mpiexec -n 3`, counted stage of 3000 evaluations per chain, region of every state by
+    the nearest component, "switches" = changes of region along a chain, two chains per run, one run per row
+    unless stated:
+
+    | proposal of the DAMH stages | switches per chain | share of the left region (exact 0.30) |
+    |---|---|---|
+    | Hamiltonian only (the old example) | 2, 0 | 0.07, 0.00 |
+    | + prior draw `PCN(beta=1)`, p 0.2 | 15, 26 | 0.31, 0.35 |
+    | + flattened tau 0 (T = pi/2), p 0.2 | 21, 27 | 0.29, 0.36 |
+    | + flattened tau 0.05 (T = pi/2), p 0.2 | 22, 32 | 0.38, 0.33 |
+    | + flattened tau 0.2, p 0.2 | 4, 5 | 0.23, 0.45 |
+    | + tempered (f 0.3, beta 0.1, 30 steps), p 0.2 | 13, 15 | 0.45, 0.43 |
+    | + flattened tau 0.05, same settings and carried step, p 0.3, 10 steps | 18, 31 | 0.16, 0.32 |
+    | the same, counted stage with the network fixed | 35, 33 | 0.24, 0.27 |
+    | the same with `integration_time=2`, network fixed (3 runs) | 66-84 | 0.22-0.40 |
+    | **chosen: `num_steps=20`, network fixed (4 runs)** | **194-236** | **0.25-0.33** |
+
+    Chosen = the component recommended by studies 33/34 (flattened likelihood tau = 0.05, same trajectory
+    settings as the main component, carried step, probability 0.3) in a `Mixture`; in the counted stage the step
+    is fixed (`adaptive=False`) and the network is fixed (`surrogate_model_updates=False`,
+    `send_snapshots_to_collector=False`), so that stage is a time-homogeneous delayed-acceptance chain with a
+    fixed mixture of reversible kernels. Posterior of the last three runs: mean (0.22, -0.68), (0.20, -0.68),
+    (0.23, -0.72), sd (1.47-1.48, 1.06-1.09); exact (grid): mean (0.19, -0.69), sd (1.48, 1.06). Run time 45 s
+    (before: 20 s), no warnings. `integration_time=2` was rejected because one of three runs printed the
+    "trajectory ... was shortened" RuntimeWarning (the dual-averaged step briefly drops to about 0.002 early in
+    the tuning; same transient as item 44 (g)(iii), not investigated). Stage name of the counted stage is now
+    `alg0002_DAMH` (test adapted). README line and the header of `neural_network_random_walk.py` updated.
+    The notebook with MPI keeps the plain Hamiltonian proposal (unimodal problem).
