@@ -1,0 +1,20 @@
+{
+    "name": "SurrDAMH (CPU only, smaller image)",
+    "build": {
+        "dockerfile": "../Dockerfile",
+        "context": "..",
+        "args": {
+            "TORCH": "cpu"
+        }
+    },
+    "postCreateCommand": "pip install -e .",
+    "customizations": {
+        "vscode": {
+            "extensions": [
+                "ms-python.python",
+                "ms-python.vscode-pylance",
+                "ms-toolsai.jupyter"
+            ]
+        }
+    }
+}

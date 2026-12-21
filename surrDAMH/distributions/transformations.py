@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-Created on Tue Jun 29 14:10:11 2021
-
-@author: domesova
-"""
+"""Transformations between standard normal, uniform, lognormal and beta variables."""
 
 import numpy as np
 import numpy.typing as npt

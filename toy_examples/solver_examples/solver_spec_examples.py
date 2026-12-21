@@ -5,6 +5,11 @@ from typing import List
 
 from surrDAMH.solver_specification import SolverSpec
 
+# Every spec below passes "solver_examples/solver_examples.py", i.e. a path relative to the
+# working directory -- which is why the toy examples must be run from inside toy_examples/.
+# super().__init__ makes SolverSpec's __post_init__ run, so the path is stored absolute and the
+# spawned solver children get an absolute path through the broadcast spec.
+
 
 class SolverSpecExample1(SolverSpec):
     """
@@ -14,10 +19,10 @@ class SolverSpecExample1(SolverSpec):
     """
 
     def __init__(self, sleep_time: float = 0.0) -> None:
-        self.solver_module_path = "solver_examples/solver_examples.py"
-        self.solver_module_name = "solver_examples"
-        self.solver_class_name = "Solver_illustrative_local"
-        self.solver_parameters = {"sleep_time": sleep_time}
+        super().__init__(solver_module_path="solver_examples/solver_examples.py",
+                         solver_module_name="solver_examples",
+                         solver_class_name="Solver_illustrative_local",
+                         solver_parameters={"sleep_time": sleep_time})
 
 
 class SolverSpecExample2(SolverSpec):
@@ -33,53 +38,26 @@ class SolverSpecExample2(SolverSpec):
     """
 
     def __init__(self, f: float = -0.1, length: float = 1.0, m: float = 0.5) -> None:
-        self.solver_module_path = "solver_examples/solver_examples.py"
-        self.solver_module_name = "solver_examples"
-        self.solver_class_name = "Solver_linela2exp_local"
-        self.solver_parameters = {"f": f, "length": length, "m": m}
+        super().__init__(solver_module_path="solver_examples/solver_examples.py",
+                         solver_module_name="solver_examples",
+                         solver_class_name="Solver_linela2exp_local",
+                         solver_parameters={"f": f, "length": length, "m": m})
 
 
-class SolverSpecExampleNonlinear(SolverSpec):
+class SolverSpecLinearGaussian(SolverSpec):
     """
-    no_parameters = 4, no_observation = 1
-    parameters = [x,y]
-    coef = [a1,b1,c1,a2,b2,c2]
-    observation = min(a1*x+b1*y+c1,a2*x+b2*y+c2)
-    """
+    no_parameters = 2, no_observations = 2
+    observation = A @ parameters, A = [[1, 0.5], [0, 1]] (fixed)
 
-    def __init__(self, coef: List[float] = [1.0, -1.0, 0.0, -1.0, 1.0, 0.0]) -> None:
-        self.solver_module_path = "solver_examples/solver_examples.py"
-        self.solver_module_name = "solver_examples"
-        self.solver_class_name = "Nonlinear"
-        self.solver_parameters = {"coef": coef}
-
-
-class SolverSpecGeneric(SolverSpec):
-    """
-    Serves only for test purposes.
-    Takes user-specified number of parameters (no_parameters),
-    returns their mean in the form of a constant vector of user-specified length (no_observations).
+    Genuinely linear forward model; used by template_experiment.py as the canonical
+    starting point (closed-form posterior for a Gaussian prior + Gaussian noise).
     """
 
-    def __init__(self, no_parameters: int = 3, no_observations: int = 2) -> None:
-        self.solver_module_path = "solver_examples/solver_examples.py"
-        self.solver_module_name = "solver_examples"
-        self.solver_class_name = "Generic"
-        self.solver_parameters = {"no_parameters": no_parameters, "no_observations": no_observations}
-
-
-class SolverSpecSinProdGeneric(SolverSpec):
-    """
-    Serves only for test purposes.
-    Takes user-specified number of parameters (no_parameters),
-    returns constant vector of user-specified length (no_observations).
-    """
-
-    def __init__(self, no_parameters: int = 3, no_observations: int = 1, sleep: float = 0.0) -> None:
-        self.solver_module_path = "solver_examples/solver_examples.py"
-        self.solver_module_name = "solver_examples"
-        self.solver_class_name = "SinProdGeneric"
-        self.solver_parameters = {"no_parameters": no_parameters, "no_observations": no_observations, "sleep": sleep}
+    def __init__(self) -> None:
+        super().__init__(solver_module_path="solver_examples/solver_examples.py",
+                         solver_module_name="solver_examples",
+                         solver_class_name="LinearGaussianSolver",
+                         solver_parameters={})
 
 
 class SolverSpecNonlinearGeneric(SolverSpec):
@@ -90,7 +68,7 @@ class SolverSpecNonlinearGeneric(SolverSpec):
     """
 
     def __init__(self, no_parameters: int = 3, no_observations: int = 1, sleep: float = 0.0) -> None:
-        self.solver_module_path = "solver_examples/solver_examples.py"
-        self.solver_module_name = "solver_examples"
-        self.solver_class_name = "NonlinearGeneric"
-        self.solver_parameters = {"no_parameters": no_parameters, "no_observations": no_observations, "sleep": sleep}
+        super().__init__(solver_module_path="solver_examples/solver_examples.py",
+                         solver_module_name="solver_examples",
+                         solver_class_name="NonlinearGeneric",
+                         solver_parameters={"no_parameters": no_parameters, "no_observations": no_observations, "sleep": sleep})

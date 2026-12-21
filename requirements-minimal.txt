@@ -1,0 +1,9 @@
+# Without PyTorch (no NeuralNetworkUpdater) and without mpi4py (run_sampling_local only):
+#   pip install -r requirements-minimal.txt
+#   pip install --no-deps -e .
+numpy>=1.13.4
+scipy
+pandas
+matplotlib
+scikit-learn
+emcee

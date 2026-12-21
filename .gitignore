@@ -1,12 +1,13 @@
-sampling_output/
-solver_output/
-post_processing_output/
-ignored_folder/
-build/
-surrDAMH.egg-info/
-
 __pycache__/
+build/
+*.egg-info/
+.venv/
 
-ratio_rejected.csv
-sampling_framework.pkl
-sampling_framework.yaml
+# outputs of runs
+out_*/
+tmp_*/
+*.npz
+*.pt
+*.pth
+toy_examples/notebook_mpi_run.py
+toy_examples/notebook_mpi_run.log

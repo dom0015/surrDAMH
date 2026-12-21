@@ -12,6 +12,14 @@ from surrDAMH.distributions.parent import Distribution
 class GaussianMixture(Distribution):
     """
     Gaussian mixture distribution given by list of means, list of covariance matrices and list of weights.
+    No ``transform`` override (identity: internal space == physical space).
+
+    Notes:
+        Known edge cases: far from every
+        component, ``logpdf`` returns ``-inf`` (``log(0)``, no warning) and
+        ``grad_logpdf`` returns an all-zero vector instead of pointing back towards the
+        mixture; ``rvs(n)`` returns shape ``(n, d)`` even for the default ``n=1``, unlike
+        the ``(d,)`` returned by ``Normal``/``PriorIndependentComponents.rvs()``.
     """
 
     def __init__(self, means: List[npt.NDArray], covs: List[npt.NDArray] | None = None, weights: List[float] | None = None):
@@ -21,7 +29,7 @@ class GaussianMixture(Distribution):
             covs (List of np.ndarray): list of covariance matrices (optional) for each component
             weights (List of float): list of weights for each component
         """
-        self.n_components = len(self.means)  # number of components in the mixture
+        self.n_components = len(means)  # number of components in the mixture
         self.d = means[0].shape[0]  # dimension
         if covs is None:
             covs = [np.eye(self.d)] * self.n_components
@@ -45,14 +53,37 @@ class GaussianMixture(Distribution):
 
         return np.log(log_prob)
 
-    def rvs(self, n: int = 1) -> npt.NDArray:
-        """Generate random samples from the Gaussian mixture."""
+    def grad_logpdf(self, sample: npt.NDArray) -> npt.NDArray:
+        """Gradient of the Gaussian mixture log-density."""
+        sample = np.asarray(sample)
+        component_pdfs = np.empty(self.n_components, dtype=float)
+        component_grads = np.empty((self.n_components, self.d), dtype=float)
+        for i in range(self.n_components):
+            mvn = multivariate_normal(mean=self.means[i], cov=self.covs[i])
+            pdf_i = self.weights[i] * mvn.pdf(sample)
+            component_pdfs[i] = pdf_i
+            component_grads[i, :] = pdf_i * np.linalg.solve(self.covs[i], self.means[i] - sample)
+
+        mixture_pdf = np.sum(component_pdfs)
+        if mixture_pdf <= 0.0:
+            return np.zeros(self.d)
+        return np.sum(component_grads, axis=0) / mixture_pdf
+
+    def rvs(self, n: int = 1, generator: np.random.Generator | None = None) -> npt.NDArray:
+        """Generate random samples from the Gaussian mixture.
+
+        ``generator``: draw both the component choice and the component sample from this
+        ``np.random.Generator`` instead of the global, unseeded NumPy RNG.
+        """
         samples = []
         # Choose which component to sample from based on the weights
-        components = np.random.choice(self.n_components, size=n, p=self.weights)
+        if generator is not None:
+            components = generator.choice(self.n_components, size=n, p=self.weights)
+        else:
+            components = np.random.choice(self.n_components, size=n, p=self.weights)
 
         for comp in components:
             mvn = multivariate_normal(mean=self.means[comp], cov=self.covs[comp])
-            samples.append(mvn.rvs())
+            samples.append(mvn.rvs() if generator is None else mvn.rvs(random_state=generator))
 
         return np.array(samples)
