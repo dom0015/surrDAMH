@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-Created on Wed Jan 22 10:15:50 2020
-
-@author: simona
-"""
+"""Nearest-neighbour surrogate: ``KDTreeUpdater`` and its ``KDTreeEvaluator``."""
 
 import numpy as np
 import numpy.typing as npt
@@ -43,8 +39,7 @@ class KDTreeEvaluator(Evaluator):
         return interpolated_values
 
 
-# Maintainer note (moved out of the class docstring on 2026-09-22): supports_sample_weights =
-# False -- the stored observations are returned/averaged by distance, there is no per-row
+# Maintainer note: supports_sample_weights = False -- the stored observations are returned/averaged by distance, there is no per-row
 # weight; "multiplicity" only drops zero-multiplicity snapshots, "uniform" keeps every snapshot.
 @register_updater
 class KDTreeUpdater(Updater):  # initiated by COLLECTOR

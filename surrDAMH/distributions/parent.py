@@ -9,15 +9,14 @@ def rvs_with_generator(distribution, generator: "np.random.Generator | None"):
     """
     Draw one sample from ``distribution``, using ``generator`` if the object supports it.
 
-    Every ``Distribution`` subclass in this package accepts ``rvs(generator=...)`` since G4
-    (2026-09-17). User-supplied or test duck-typed "distributions" may still define
-    ``rvs(self)`` with no arguments (e.g. the ``FixedSample`` doubles in ``tests/``); those
-    are called without the generator.
+    Every ``Distribution`` subclass in this package accepts ``rvs(generator=...)``. A
+    user-supplied "distribution" may define ``rvs(self)`` with no arguments; it is called
+    without the generator.
     """
     try:
         return distribution.rvs(generator=generator)
     except TypeError:
-        # legacy duck-typed object whose rvs() takes no arguments (deterministic in practice)
+        # duck-typed object whose rvs() takes no arguments (deterministic in practice)
         return distribution.rvs()
 
 
@@ -58,7 +57,7 @@ def distribution_dimension(dist) -> "int | None":
 def internal_centre_and_scale(prior, no_parameters: int) -> "tuple[npt.NDArray, npt.NDArray]":
     """
     Per-coordinate centre ``m`` and scale ``s`` of the INTERNAL prior, used by
-    ``surrDAMH.Problem(prior_bound=R)`` for the box ``|u_i - m_i| <= R * s_i`` (S0, 2026-10-09).
+    ``surrDAMH.Problem(prior_bound=R)`` for the box ``|u_i - m_i| <= R * s_i``.
 
     ``StandardizedNormal`` and ``PriorIndependentComponents``: ``m = 0``, ``s = 1`` (standard
     normal internal space). ``GaussianMixture``: the mixture's overall mean and standard
@@ -169,9 +168,8 @@ class Distribution:
         Args:
             generator: if given, all randomness is drawn from this ``np.random.Generator``
                 instead of the global NumPy RNG, which is what makes
-                ``initial_sample_type="prior"`` reproducible (G4, 2026-09-17). ``None``
-                keeps the historical behaviour (global, unseeded RNG), so external callers
-                that do not pass it are unaffected.
+                ``initial_sample_type="prior"`` reproducible. ``None`` uses the global,
+                unseeded RNG.
         """
         raise NotImplementedError
 
@@ -183,8 +181,8 @@ class FromScipy(Distribution):
     the scipy object's own method (scipy's ``logpdf`` is normalized, unlike the "up to a
     constant" convention of the other ``Distribution`` subclasses here — harmless for MCMC
     since only differences matter, but do not rely on the constant). ``rvs`` forwards to the
-    scipy object, passing an optional ``generator`` through as scipy's ``random_state``
-    (G4); any other argument (``size=...``) is forwarded unchanged.
+    scipy object, passing an optional ``generator`` through as scipy's ``random_state``;
+    any other argument (``size=...``) is forwarded unchanged.
 
     Notes:
         No ``transform`` override (identity, i.e. internal space == physical space);
@@ -205,8 +203,7 @@ class FromScipy(Distribution):
     def rvs(self, generator: np.random.Generator | None = None, **kwargs) -> npt.NDArray:
         """Forward to the wrapped scipy object; ``generator`` becomes scipy's ``random_state``.
 
-        Before G4 this was the bound ``scipy_rv.rvs`` itself; a call with no arguments is
-        unchanged (scipy still uses the global RNG), so existing callers are unaffected.
+        Without ``generator``, scipy uses the global RNG.
         """
         if generator is not None:
             return self.scipy_rv.rvs(random_state=generator, **kwargs)

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-The exact prior-proposal step of a DAMH stage (2026-10-23, paper §6.5;
-``Stage.exact_step_proposal="prior"``).
+(experimental) The exact prior-proposal step of a DAMH stage
+(``Stage.exact_step_proposal="prior"``).
 
-``PriorIndependence`` is the runtime proposal of the S2 exact step when the stage asks for the
+``PriorIndependence`` is the runtime proposal of the exact step when the stage asks for the
 prior: an independence sampler whose proposal IS the prior, drawn in the chain's internal space.
 It is built by ``proposal_builder.build_exact_step_proposal(kind="prior")`` and used only by
 ``Algorithm_DAMH._exact_iteration``.
@@ -21,7 +21,7 @@ from surrDAMH.modules.proposals import Proposal
 
 class PriorIndependence(Proposal):
     """
-    Independence proposal ``y ~ prior`` (2026-10-23, paper §6.5), drawn in the INTERNAL space with
+    (experimental) Independence proposal ``y ~ prior``, drawn in the INTERNAL space with
     ``rvs_with_generator(prior, np.random.default_rng(seed))``; the current state is ignored.
 
     Acceptance: with target ``pi(y) ∝ L(y) prior(y)`` and proposal density ``prior(y)``, the MH
@@ -31,7 +31,7 @@ class PriorIndependence(Proposal):
     parametrisation for ``GaussianMixture`` and ``FromScipy``). ``get_log_acceptance_probability``
     therefore returns ``(log L(y) - log L(x), 0.0)``, the convention of ``PCN``.
 
-    With a prior bound (S0, ``Problem(prior_bound=...)``) the target is the prior truncated to the
+    With a prior bound (``Problem(prior_bound=...)``) the target is the prior truncated to the
     box; a draw outside it is rejected unevaluated by ``_exact_iteration`` (tag ``-3``), which is the
     MH kernel of the truncated target with this untruncated proposal (``min{1, 1_box(y) L(y)/L(x)}``).
 

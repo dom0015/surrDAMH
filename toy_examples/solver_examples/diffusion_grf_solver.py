@@ -56,9 +56,7 @@ class Solver_diffusion_GRF(Solver):
         self.coords = self.mesh.geometry.x
         # prepare the function space
         self.V = dfx.fem.functionspace(self.mesh, ("CG", 1))
-        # cells containing the measurement points (needed by Function.eval; computed once).
-        # Before 2026-09-28 dummy zero indices were passed, i.e. every point was evaluated by
-        # extrapolating cell 0, which made the forward map rank 2 (see library_notes/10 §3).
+        # cells containing the measurement points (needed by Function.eval; computed once)
         bb_tree = geometry.bb_tree(self.mesh, self.mesh.topology.dim)
         candidates = geometry.compute_collisions_points(bb_tree, self.measurement_points)
         colliding = geometry.compute_colliding_cells(self.mesh, candidates, self.measurement_points)

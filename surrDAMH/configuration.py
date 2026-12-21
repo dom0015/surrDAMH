@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-Created on Sun Feb 28 12:32:40 2021
-
-@author: simona
-"""
-
 import copy
 import os
 import sys
@@ -44,7 +38,7 @@ def normalize_for_comparison(value: Any, _depth: int = 0) -> Any:
     Turn a configuration field value into picklable primitives that compare with plain ``==``.
 
     Used by the cross-rank configuration check
-    (``surrDAMH.modules.communication.check_configuration_consistency``, finding 2.9): the
+    (``surrDAMH.modules.communication.check_configuration_consistency``): the
     normalized values are what rank 0 broadcasts and what every rank compares against, so this
     must avoid both spurious *differences* and spurious *exceptions*:
 
@@ -85,72 +79,26 @@ def normalize_for_comparison(value: Any, _depth: int = 0) -> Any:
         return _qualified_type_name(value)
 
 
-# Maintainer notes (moved out of the Configuration docstring on 2026-09-21):
+# Maintainer notes:
 #
-# Cross-rank consistency check: since 2026-09-18 (finding 2.9), Problem.run_sampling()
-# broadcasts rank 0's *requested* values of POSTERIOR_AFFECTING_FIELDS and every rank
-# asserts equality, so a script that builds a different Configuration per rank fails at
-# start-up instead of silently sampling a different posterior per chain
-# (modules.communication.check_configuration_consistency). Fields outside that set are
-# not compared. __post_init__ derives the MPI role layout (no_samplers, rank_collector,
-# rank_solvers_pool) from MPI.COMM_WORLD's size and the two topology flags
-# (use_collector, use_solvers_pool); see docs/running.md for the process-count table and
-# docs/configuration.md for the full field reference (generated from this dataclass).
+# Cross-rank consistency check: Problem.run_sampling() broadcasts rank 0's *requested* values
+# of POSTERIOR_AFFECTING_FIELDS and every rank asserts equality
+# (modules.communication.check_configuration_consistency); other fields are not compared.
+# __post_init__ derives the MPI role layout (no_samplers, rank_collector, rank_solvers_pool)
+# from MPI.COMM_WORLD's size and the two topology flags (use_collector, use_solvers_pool).
 #
-# Posterior-, acceptance-rate- or reproducibility-affecting fields (see
-# POSTERIOR_AFFECTING_FIELDS): transform_before_surrogate (which space the surrogate is
-# trained on); min_snapshots_initial/min_snapshots_to_update/max_collected_snapshots_per_loop
-# (control exactly when the surrogate is (re)trained, hence the DAMH-SMU accept/reject
-# sequence for runs that use a collector); use_surrogate_gradients (may be silently
-# disabled by Problem.run_sampling for an incompatible surrogate, see run_manifest.json's
-# use_surrogate_gradients_requested); initial_sample_type (every type is reproducible
-# since G4, 2026-09-17: "prior"/"user_specified" draw from
-# np.random.default_rng(10*no_stages*rank_world + 3), see surrDAMH.modules.seeds); and
-# everything under "invalid combinations" below. transform_before_saving and
-# save_snapshots_to_file affect only what is written to disk, not the posterior itself;
-# torch_threads is a performance-only knob (intra-op CPU thread count for torch) and does
-# not affect the posterior, acceptance rate or surrogate accuracy.
+# The seed of every initial_sample_type is set in surrDAMH.modules.seeds.
+# transform_before_saving and save_snapshots_to_file affect only what is written to disk;
+# torch_threads affects only performance.
 #
 # paths_to_append is appended to sys.path in the process that constructs this
 # Configuration (__post_init__) and, separately, in every solver-pool child spawned by
 # MPI.Comm.Spawn: those unpickle conf without running __post_init__, so process_CHILD
 # applies the list itself after the solvers pool has made each entry absolute against its
-# own working directory (_copy_for_solver_child). The solver module itself needs no
-# path entry: SolverSpec stores an absolute solver_module_path (see
-# docs/writing_a_solver.md).
+# own working directory (_copy_for_solver_child).
 #
-# Removed field (2026-09-17, decision 5 / WS8): pickled_observations. Passing it now
-# raises TypeError: Configuration.__init__() got an unexpected keyword argument
-# 'pickled_observations' -- just delete the argument, there is no replacement.
-# Observations always travel from the spawned solver child to the solvers pool and on to
-# the sampler as a pickled [observations, solver_tag] payload, so the solver's status
-# code never becomes an MPI tag (this removes finding 2.4/M6: a negative solver_tag used
-# to be an invalid MPI tag, and the raw path's fixed-size/dtype buffer hazards of finding
-# 2.3).
-#
-# Removed field (2026-09-21, author decision): solver_returns_tag. Passing it raises TypeError;
-# no replacement needed -- a Solver.get_observations() may return either the observations or an
-# (observations, tag) tuple, and both the sampler (algorithms.py) and the spawned child
-# (process_CHILD.py) detect the tuple with isinstance.
-#
-# Removed field (2026-09-18, finding 1.1): state_dependent_approximation. Passing it now
-# raises TypeError: Configuration.__init__() got an unexpected keyword argument
-# 'state_dependent_approximation' -- just delete the argument, there is no replacement.
-# The DAMH sub-chain always uses the surrogate posterior directly (no shift by the
-# model-vs-surrogate error at the current state): the delayed-acceptance correction is
-# only valid for a surrogate that is a fixed, state-independent density, so the shifted
-# variant was unsound at every Stage.subchain_length, not only for > 1 as previously
-# documented.
-#
-# Invalid combinations that raise (at Stage/proposal construction, i.e. at
-# Problem.run_sampling() time, not eagerly at Configuration() time): an unknown
-# Stage.algorithm; a DAMH or Hamiltonian-family first stage with no evaluator
-# available yet (no surrogate_updater/preloaded snapshots when use_collector=True, or no
-# fixed surrogate_evaluator when use_collector=False -- see use_collector below); a pCN
-# stage with a non-Gaussian internal prior (FromScipy, GaussianMixture); a Hamiltonian
-# proposal without use_surrogate_gradients=True in effect; a Block proposal with an
-# explicit Stage.adaptive=True (adaptation is not defined for block proposals; the default
-# adaptive=None resolves to False there and to True for every other proposal type).
+# Invalid combinations are checked when the run starts, not at Configuration() time; see
+# the end of the class docstring.
 @dataclass
 class Configuration:
     """
@@ -226,7 +174,7 @@ class Configuration:
             (``seeds.seed_offset``). For repetitions with disjoint streams use offsets at least
             ``10 * no_stages * no_samplers`` apart, e.g. ``seed_offset = 100_000 * k``. Seeds the
             user passes elsewhere (e.g. a surrogate updater's ``seed``) are not shifted. Kept by a
-            continuation (added to the generation shift). Default: ``0`` (the historical seeds).
+            continuation (added to the generation shift). Default: ``0``.
             (reproducibility-affecting)
         min_snapshots_initial: Minimum number of snapshots collected before the first
             surrogate model is trained. Default: ``1``. (posterior-affecting)
@@ -267,7 +215,7 @@ class Configuration:
             its path, so a large evaluator reaches a chain at its next poll instead of over many
             polls; every rank must see that directory under the same path (see
             ``docs/running.md``); this mode also keeps the newest evaluator in
-            ``<output_dir>/sampling_output/surrogate_evaluator.pkl``. ``"mpi_pull"``: reserved, not implemented yet. Default:
+            ``<output_dir>/sampling_output/surrogate_evaluator.pkl``. ``"mpi_pull"``: reserved, not implemented. Default:
             ``"mpi"``.
         evaluator_transfer_dir: Base directory for the version files of
             ``evaluator_transfer="file"``; each run creates its own sub-directory there (mode
@@ -341,7 +289,7 @@ class Configuration:
         # anything -- this method, core._configure_surrogate_gradients() -- can
         # mutate them. Two users: the requested-vs-effective reporting of
         # use_surrogate_gradients (describe()/run_manifest.json), and the cross-rank consistency
-        # check of finding 2.9 (communication.check_configuration_consistency). The *requested*
+        # check (communication.check_configuration_consistency). The *requested*
         # values are the right thing to compare across ranks: a correct script runs the same
         # Configuration(...) call on every rank, whereas the *effective* use_surrogate_gradients
         # may legitimately differ per rank (only the collector holds an Updater, and an updater
@@ -353,7 +301,7 @@ class Configuration:
                 not isinstance(self.torch_threads, int) or isinstance(self.torch_threads, bool)
                 or self.torch_threads <= 0):
             raise ValueError(f"torch_threads must be None or a positive int, got {self.torch_threads!r}")
-        # 2026-11-18 (note 42 B2): hand-over of the evaluator; timing only, so not posterior-affecting
+        # hand-over of the evaluator; timing only, so not posterior-affecting
         if self.evaluator_transfer == "mpi_pull":
             raise NotImplementedError('evaluator_transfer="mpi_pull" is reserved and not implemented yet; '
                                       'use "mpi" or "file"')

@@ -2,17 +2,15 @@
 # -*- coding: utf-8 -*-
 """
 Run manifest: a machine-readable record of everything that affects the posterior
-for one sampling run (``library_notes/09_improvement_plan.md`` WS4, §0 principle 4).
+for one sampling run.
 
 This module is MPI-free on purpose (no ``mpi4py`` import): MPI layout numbers are passed
 in as a plain dict (``mpi_layout``) by the caller (``Problem.run_sampling()`` on rank 0,
 or ``runner_local.run_local()``), so the module can be unit-tested without MPI and reused
 by both runners.
 
-This records the *seed architecture the code uses today* (``surrDAMH.modules.seeds``:
-``seed0 = 10*(no_stages*rank+i)`` plus the ``+1``/``+2``/``+3`` stream offsets). It does NOT
-implement the seed architecture described in WS4 (``np.random.SeedSequence`` per (chain,
-stage, stream)).
+It records the seed architecture of ``surrDAMH.modules.seeds``
+(``seed0 = 10*(no_stages*rank+i)`` plus the ``+1``/``+2``/``+3`` stream offsets).
 """
 
 from __future__ import annotations
@@ -38,7 +36,7 @@ from surrDAMH.modules.seeds import (ALGORITHM_SEED_OFFSET, EXACT_PROPOSAL_SEED_O
 from surrDAMH.modules.tools import ensure_dir
 
 MANIFEST_VERSION = 1
-FORMAT_VERSION = 2  # on-disk sampling_output layout (v2, WS9a: headers + rectangular raw_data)
+FORMAT_VERSION = 2  # on-disk sampling_output layout (v2: headers + rectangular raw_data)
 
 
 class RunFormatError(RuntimeError):
@@ -47,8 +45,7 @@ class RunFormatError(RuntimeError):
     :data:`FORMAT_VERSION` -- no ``run_manifest.json``, a different ``format_version``,
     or a CSV whose header does not match the v2 column layout.
 
-    There is deliberately no converter and no escape hatch (decision 6, 2026-09-17):
-    pre-v2 directories are refused rather than guessed at.
+    There is no converter: directories of another format are refused rather than guessed at.
     """
 
 
@@ -108,7 +105,7 @@ def _json_safe(value: Any) -> Any:
     if isinstance(value, dict):
         return {str(k): _json_safe(v) for k, v in value.items()}
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        # proposal specs (surrDAMH.proposals, 2026-09-21): type name plus every field
+        # proposal specs (surrDAMH.proposals): type name plus every field
         return {"type": type(value).__name__,
                 **{f.name: _json_safe(getattr(value, f.name)) for f in dataclasses.fields(value)}}
     return type(value).__name__
@@ -137,7 +134,7 @@ def _summarize_distribution(dist: Any) -> dict[str, Any] | None:
         return None
     physical = getattr(dist, "physical", None)
     if physical is not None and type(dist).__name__ == "StandardizedNormal":
-        # a Normal prior standardized by the framework (2026-09-22): record the user's Normal
+        # a Normal prior standardized by the framework: record the user's Normal
         # and the fact that the chain ran in the standardized internal space
         return {"class": type(physical).__name__, "standardized": True,
                 "attributes": _summarize_public_attrs(physical)}
@@ -210,7 +207,7 @@ def _surrogate_dict(updater: Any, evaluator: Any) -> dict[str, Any] | None:
         "updater_parameters": _summarize_public_attrs(updater, include_values=False) if updater is not None else {},
     }
     if updater is not None:
-        # WS6: the two settings that change what the surrogate is actually fitted to
+        # the two settings that change what the surrogate is actually fitted to
         result["weighting"] = getattr(updater, "weighting", None)
         result["supports_sample_weights"] = getattr(updater, "supports_sample_weights", None)
         result["output_normalization"] = getattr(updater, "output_normalization", None)
@@ -248,26 +245,26 @@ def _seeds_dict(conf: Any, stages: list) -> dict[str, Any]:
                 "seed0": seed0,
                 "proposal_seed": seed0 + PROPOSAL_SEED_OFFSET,
                 "algorithm_seed": seed0 + ALGORITHM_SEED_OFFSET,
-                # S2 (2026-10-09): drawn from only by a DAMH stage with exact_step_probability > 0
+                # drawn from only by a DAMH stage with exact_step_probability > 0
                 # or audit_prerejected > 0; listed for every stage so the formula is visible
                 "exact_step_seed": seed0 + EXACT_STEP_SEED_OFFSET,
                 "exact_proposal_seed": seed0 + EXACT_PROPOSAL_SEED_OFFSET,
-                # 2026-10-23 (paper §6.5): drawn from only by a stage with a RandomisedInstallation
+                # drawn from only by a stage with a RandomisedInstallation
                 "installation_seed": seed0 + INSTALLATION_SEED_OFFSET,
                 # per-CHAIN, not per-stage (the initial sample is drawn once, before the
                 # stage loop), hence the same value in every stage entry of a rank:
                 "initial_sample_seed": initial_sample_seed(no_stages_seed, rank) + generation_offset,
             })
-    # G4 (2026-09-17): "prior" and "user_specified" draw their initial sample from
+    # "prior" and "user_specified" draw their initial sample from
     # np.random.default_rng(initial_sample_seed(no_stages, rank)), so every
-    # initial_sample_type is now reproducible -- as long as a user-supplied
+    # initial_sample_type is reproducible -- as long as a user-supplied
     # initial_samples_distribution.rvs() honours the 'generator' argument (the
     # Distribution subclasses shipped here do).
     reproducible = True
     seeds: dict[str, Any] = {
         "formula": SEED_FORMULA,
         "lhs_seed": generation_offset if initial_sample_type == "lhs" else None,
-        # study 29 (2026-10-12): Configuration.seed_offset, included in every seed listed here
+        # Configuration.seed_offset, included in every seed listed here
         "seed_offset": int(getattr(conf, "seed_offset", 0) or 0),
         "initial_sample_type": initial_sample_type,
         "initial_sample_reproducible": reproducible,
@@ -296,7 +293,7 @@ def lineage_entry(conf: Any, stages: list, *, continued_from: str | None = None,
                   same_problem: bool = True, same_problem_lineage: bool = True,
                   chains: str | None = None, initial_sample_is_carried_over: bool = False) -> dict[str, Any]:
     """
-    The manifest's ``"lineage"`` entry (2026-10-08): where this run sits in a chain of runs
+    The manifest's ``"lineage"`` entry: where this run sits in a chain of runs
     continued with ``SamplingRun.continue_sampling``. Written for continued runs only; a plain
     run's manifest has no ``"lineage"`` key and counts as generation 0 of its own lineage
     (``continued_from=None``, ``dirs=[<this run>]``, see ``core._lineage_of``).
@@ -306,7 +303,7 @@ def lineage_entry(conf: Any, stages: list, *, continued_from: str | None = None,
     seeds), ``same_problem`` (this run sampled the previous run's ``Problem``),
     ``same_problem_lineage`` (``same_problem`` held for every continuation of the lineage),
     ``chains`` (``"continue"``/``"prior"``/``"lhs"``, ``None`` for a plain run),
-    ``initial_sample_is_carried_over`` (A30 flag of the first stage), ``dirs`` (absolute output
+    ``initial_sample_is_carried_over`` (whether the first stage's initial state was already written by the previous run), ``dirs`` (absolute output
     dirs of the whole lineage, oldest first, this run last).
     """
     offset = int(getattr(conf, "stage_index_offset", 0) or 0)
@@ -388,7 +385,7 @@ def _reference_cov_specs(spec: Any):
 
 def write_reference_covs(output_dir: str, stages: list, manifest: dict) -> list[str]:
     """
-    Generalized pCN (2026-11-24): save every ``reference_cov`` matrix of the stages' proposals
+    Generalized pCN: save every ``reference_cov`` matrix of the stages' proposals
     (a ``PCN`` or a ``Mixture`` component) once as ``<output_dir>/sampling_output/reference_cov_<hex>.npy``
     (``<hex>`` = the 13-hex-digit fingerprint, so equal matrices of several stages share a file) and
     add ``"file"`` (relative to ``sampling_output``) and ``"fingerprint"`` (hex) to the matrix's

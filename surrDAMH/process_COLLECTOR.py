@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-Created on Thu Nov  7 13:26:55 2019
-
-@author: simona
-"""
-
 import csv
 import os
 import pickle
@@ -92,7 +86,7 @@ def _normalize_surrogate_test_data(conf: Configuration, surrogate_test_data):
 
 def _compute_surrogate_quality_metrics(evaluator, parameters: np.ndarray, true_observations: np.ndarray,
                                        weights: np.ndarray | None = None):
-    # evaluator contract (WS6): (n, no_parameters) -> (n, no_observations), i.e. already the
+    # evaluator contract: (n, no_parameters) -> (n, no_observations), i.e. already the
     # shape of true_observations -- no reshape needed to absorb a flattened torch output
     predicted_observations = np.asarray(evaluator(parameters))
     errors = true_observations - predicted_observations
@@ -109,8 +103,8 @@ def _compute_surrogate_quality_metrics(evaluator, parameters: np.ndarray, true_o
         weighted_rmse = float(np.sqrt(np.sum(normalized_weights * (errors ** 2))))
         weighted_mean_abs_error = float(np.sum(normalized_weights * np.abs(errors)))
         # effective sample size of the posterior weights (Kish's formula): 1 / sum(w_i^2) for
-        # normalized weights summing to 1. Diagnoses finding S10 -- a concentrated posterior with
-        # few informative test points can make weighted_rmse essentially the error at one point.
+        # normalized weights summing to 1. A concentrated posterior with few informative test
+        # points can make weighted_rmse essentially the error at one point; the ESS shows this.
         weighted_ess = float(1.0 / np.sum(normalized_weights ** 2))
     return rmse, max_abs_error, weighted_rmse, weighted_mean_abs_error, weighted_ess
 
@@ -119,7 +113,7 @@ def _evaluator_is_finite_on(evaluator, parameters: np.ndarray | None) -> bool:
     """
     Does a freshly retrained ``evaluator`` predict finite values on the newest snapshots?
 
-    2026-09-20: a neural-network updater that was fed one outlier snapshot can come out of
+    A neural-network updater that was fed one outlier snapshot can come out of
     ``train()`` with NaN weights; the evaluator built from it returns NaN everywhere, and once
     a sampler installs it every leapfrog gradient, every proposal and every acceptance
     probability is NaN for the rest of the run. One batched call here is enough to see it.
@@ -142,7 +136,7 @@ def _evaluator_is_finite_on(evaluator, parameters: np.ndarray | None) -> bool:
 
 def _check_evaluator_pickle_size(evaluator, max_buffer_size: int) -> None:
     """
-    Finding 4.1/M10: ``CommEvaluator_sampler`` posts a fixed-size ``irecv(buf=max_buffer_size)``
+    ``CommEvaluator_sampler`` posts a fixed-size ``irecv(buf=max_buffer_size)``
     for the pickled ``Evaluator`` the collector sends. If the pickled evaluator does not fit,
     mpi4py/MPI truncates or errors far from here, with no clue what caused it. Check the actual
     pickled size against the configured buffer right when a fresh evaluator is built, so an
@@ -173,7 +167,7 @@ def run_COLLECTOR(conf: Configuration, surrogate_updater: Updater, surrogate_del
                   error_model_from_snapshots: bool = True):
     surrogate_updater.delayed_init(surrogate_delayed_init_data)
 
-    # 2026-11-18 (note 42 Section 3): with Configuration.evaluator_transfer="file" every evaluator
+    # With Configuration.evaluator_transfer="file" every evaluator
     # version is written once to a file and the TAG_EVALUATOR_OBJECT message carries only a token
     # naming it (same messages, same order); None otherwise. No pickle-size check in file mode: no
     # large MPI message exists, so max_buffer_size does not matter.
@@ -191,7 +185,7 @@ def run_COLLECTOR(conf: Configuration, surrogate_updater: Updater, surrogate_del
         return publisher.token_for(evaluator, sampler_index)
 
     # one start-up line stating how incoming snapshot multiplicities are used for training
-    # (WS6 decision 3) and, for updaters that normalize their targets, where the
+    # and, for updaters that normalize their targets, where the
     # normalization statistics came from:
     startup_line = surrogate_updater.describe_weighting()
     provenance = getattr(surrogate_updater, "output_normalization_provenance", None)
@@ -222,7 +216,7 @@ def run_COLLECTOR(conf: Configuration, surrogate_updater: Updater, surrogate_del
     sampler_got_last_evaluator = np.array([True] * conf.no_samplers)
 
     # newest snapshot batch handed to the updater, kept so that a retrained evaluator can be
-    # probed for non-finite predictions before it is published (2026-09-20); and how many
+    # probed for non-finite predictions before it is published; and how many
     # consecutive retrainings were refused for that reason (one printed line per streak)
     last_snapshot_parameters: np.ndarray | None = None
     nonfinite_evaluator_streak = 0
@@ -260,8 +254,7 @@ def run_COLLECTOR(conf: Configuration, surrogate_updater: Updater, surrogate_del
             no_snapshots_total = no_preloaded_snapshots
             list_new_snapshots = [np.empty((0, conf.no_parameters)), np.empty((0, conf.no_observations)), np.empty((0, 1))]
         # otherwise the preloaded snapshots stay in list_new_snapshots and are counted exactly
-        # once, below, when they are added to the updater (finding 2.8: no_snapshots_total used
-        # to be pre-set to N here and incremented by the same N in the loop -> 2N)
+        # once, below, when they are added to the updater
         if getattr(surrogate_updater, "pretrained_ready", False) and no_preloaded_snapshots > 0:
             no_snapshots_used = no_preloaded_snapshots
             evaluator_instance = surrogate_updater.get_evaluator()
@@ -274,10 +267,10 @@ def run_COLLECTOR(conf: Configuration, surrogate_updater: Updater, surrogate_del
     surrogate_quality_rows = []  # accumulate rows: [no_snapshots_total, no_new_snapshots, rmse, max_abs_error,
     #                               error_bias_norm, error_cov_trace]
     surrogate_test_data = _normalize_surrogate_test_data(conf, surrogate_test_data)
-    # S1 (2026-10-09): every published evaluator carries the error model of its residuals on the
+    # Every published evaluator carries the error model of its residuals on the
     # updater's snapshots and on the held-out set (Evaluator.error_model; used by stages with
     # Stage.surrogate_error_model=True). One start-up note when it cannot be estimated at all.
-    # 2026-11-18: that is the rule when some stage uses the model (error_model_from_snapshots=True). When
+    # That is the rule when some stage uses the model (error_model_from_snapshots=True). When
     # no stage does, the model comes from the held-out set alone, and is not estimated (error_model=None)
     # without one: evaluating every snapshot after every retraining is expensive.
     error_model_heldout = None if surrogate_test_data is None else (surrogate_test_data[0], surrogate_test_data[1])
@@ -305,9 +298,9 @@ def run_COLLECTOR(conf: Configuration, surrogate_updater: Updater, surrogate_del
     surrogate_test_rows = []  # accumulate rows with unweighted and posterior-weighted metrics
     surrogate_update_index = 1 if evaluator_instance is not None else 0
     if evaluator_instance is not None:
-        evaluator_instance.version = surrogate_update_index  # 2026-10-23: version id (Evaluator.version)
+        evaluator_instance.version = surrogate_update_index  # version id (Evaluator.version)
 
-    # start-up handshake (WS8, finding 2.2): tell every sampler whether a surrogate evaluator can
+    # start-up handshake: tell every sampler whether a surrogate evaluator can
     # be provided before any new snapshot arrives. A sampler whose first stage needs a surrogate
     # (DAMH or a Hamiltonian proposal) then raises immediately instead of deadlocking: it would
     # wait in get_evaluator() for a surrogate that can only be trained from snapshots which only
@@ -320,11 +313,11 @@ def run_COLLECTOR(conf: Configuration, surrogate_updater: Updater, surrogate_del
     for r in sampler_ranks:
         send_initial_surrogate_availability(int(r), can_provide_evaluator)
 
-    # findings 4.2/M11: the loop below is otherwise a pure busy-wait on Get_status/get_status and
-    # pegs a core at 100% while the samplers are busy with the full model. did_something tracks
-    # whether an iteration did any real work (received a snapshot, trained, sent an evaluator,
-    # consumed a stop signal); the throttle yields the core only once the loop has been idle for a
-    # while (see ServiceLoopThrottle). No message is sent, received or reordered because of this.
+    # The loop below would otherwise busy-wait on Get_status/get_status and pin a core at 100%
+    # while the samplers are busy with the full model. did_something tracks whether an
+    # iteration did any real work (received a snapshot, trained, sent an evaluator, consumed a
+    # stop signal); the throttle yields the core only once the loop has been idle for a while
+    # (see ServiceLoopThrottle). It does not send, receive or reorder any message.
     throttle = ServiceLoopThrottle()
 
     while any(needs_evaluator):  # while at least 1 sampling algorithm still requires updates
@@ -384,9 +377,9 @@ def run_COLLECTOR(conf: Configuration, surrogate_updater: Updater, surrogate_del
         if num_new_snapshots > 0 or evaluator_instance is not None:
             stalled_since = None
         if evaluator_instance is None and not cond_init and num_new_snapshots == 0:
-            # 2026-09-22: a surrogate stage that starts before min_snapshots_initial snapshots exist
-            # used to deadlock -- every sampler blocked in get_evaluator(), the collector waiting for
-            # snapshots that only those samplers could produce. A blocked sampler announces itself
+            # A surrogate stage may start before min_snapshots_initial snapshots exist: every
+            # sampler then blocks in get_evaluator() while the collector waits for snapshots that
+            # only those samplers could produce. A blocked sampler announces itself
             # (TAG_EVALUATOR_NEEDED); once every active sampler has, train on what there is.
             active = [i for i in range(conf.no_samplers) if needs_evaluator[i]]
             blocked = [comms_evaluators[i].sampler_is_blocked() for i in active]
@@ -427,7 +420,7 @@ def run_COLLECTOR(conf: Configuration, surrogate_updater: Updater, surrogate_del
                 stalled_since = None
         new_snapshots = no_snapshots_total - no_snapshots_used
         cond_update = (no_snapshots_used > 0 and new_snapshots >= conf.min_snapshots_to_update
-                       and surrogate_updater.needs_retraining(new_snapshots))  # 2026-09-23: no identical refits
+                       and surrogate_updater.needs_retraining(new_snapshots))
         cond_update = cond_update or retrain_refused_first
         if (cond_init or cond_update):
             did_something = True
@@ -435,7 +428,7 @@ def run_COLLECTOR(conf: Configuration, surrogate_updater: Updater, surrogate_del
             no_snapshots_used = no_snapshots_total
             retrained_evaluator = surrogate_updater.get_evaluator()
             if not _evaluator_is_finite_on(retrained_evaluator, last_snapshot_parameters):
-                # never publish a non-finite surrogate (2026-09-20): the samplers keep the
+                # never publish a non-finite surrogate: the samplers keep the
                 # evaluator they already have, and the next update (with more data) may succeed
                 if nonfinite_evaluator_streak == 0:
                     print(f"collector: retrained surrogate is non-finite on the newest "
@@ -454,7 +447,7 @@ def run_COLLECTOR(conf: Configuration, surrogate_updater: Updater, surrogate_del
                 _check_pickle_size(evaluator_instance)
                 monitoring_evaluator = evaluator_instance  # update monitoring evaluator
                 surrogate_update_index += 1
-                evaluator_instance.version = surrogate_update_index  # 2026-10-23: version id (Evaluator.version)
+                evaluator_instance.version = surrogate_update_index  # version id (Evaluator.version)
 
                 if surrogate_test_data is not None:
                     try:
@@ -497,7 +490,7 @@ def run_COLLECTOR(conf: Configuration, surrogate_updater: Updater, surrogate_del
                         sampler_got_last_evaluator[i] = True
                         did_something = True
                 elif evaluator_instance is not None and comm.sampler_waits_for_answer():
-                    # 2026-09-30: a stage that never polls (frozen DAMH, gradient-only MH) asks for
+                    # a stage that never polls (frozen DAMH, gradient-only MH) asks for
                     # the newest evaluator at its start; this sampler already has it, so it is sent
                     # again rather than leaving the sampler blocked until the next retraining
                     if comm.sampler_requests_evaluator():
@@ -529,7 +522,7 @@ def run_COLLECTOR(conf: Configuration, surrogate_updater: Updater, surrogate_del
         ensure_dir(os.path.dirname(surrogate_quality_csv_path))
         with open(surrogate_quality_csv_path, "w", newline="") as f:
             writer = csv.writer(f)
-            # error_bias_norm / error_cov_trace (S1, appended): ||eps|| and tr(Sigma_surr) of the error
+            # error_bias_norm / error_cov_trace: ||eps|| and tr(Sigma_surr) of the error
             # model carried by the evaluator that was monitored (NaN when it has none)
             writer.writerow(["snapshots_total", "batch_size", "rmse", "max_abs_error", "error_bias_norm",
                              "error_cov_trace"])

@@ -7,12 +7,10 @@ bookkeeping that every other part of the package reads: stage names, ``notes``,
 ``subchain_stats``, ``adaptive_stats``, the acceptance ``summary`` table and the
 raw-snapshot loader.
 
-Split out of the former single-file ``surrDAMH/post_processing.py`` (WS9b). ``Samples``
-is assembled here as the end of a linear mixin chain --
+``Samples`` is the end of a linear chain of layers --
 ``SamplesStatistics(SamplesBase)`` (``statistics.py``) -> ``SamplesPlots`` (``plots.py``)
--> ``SamplesReports`` (``html_report.py``) -> ``Samples`` -- so that it stays ONE class
-with the public API it always had, while each concern lives in its own module and every
-layer sees what it uses from the layer(s) below it through ordinary inheritance.
+-> ``SamplesReports`` (``html_report.py``) -> ``Samples`` -- so it is ONE class, while each
+concern lives in its own module.
 """
 
 from __future__ import annotations
@@ -60,7 +58,7 @@ class StageSamples:
             # the multiplicity column is integral by construction; np.cov(fweights=...) and
             # decompress() both require integers, so keep it as one after the float read.
             self.weights[i] = rows[:, 0].astype(np.int64)
-            # A30 (2026-09-17): the first row of a stage whose initial state was carried over
+            # The first row of a stage whose initial state was carried over
             # from the previous stage can have multiplicity 0 (it was already counted there).
             # Such a row occupies no iteration of the chain, so count_nonzero, not len --
             # otherwise the default histogram bin count (the only consumer) is inflated by
@@ -112,7 +110,7 @@ class Samples(SamplesReports):
     ``samples_dir`` is the run's ``Configuration.output_dir`` (the directory that CONTAINS
     ``sampling_output/``). Directories written in another format -- or with no
     ``run_manifest.json`` at all -- are refused with
-    :class:`~surrDAMH.modules.manifest.RunFormatError`; there is no converter (decision 6).
+    :class:`~surrDAMH.modules.manifest.RunFormatError`.
 
     ``raw_data`` is deliberately NOT loaded eagerly (it is the largest output of a run):
     the snapshot consumers below stream it file by file, by column name.
@@ -120,13 +118,10 @@ class Samples(SamplesReports):
     The class body is assembled from a linear chain of layers, one per concern --
     ``SamplesBase`` (``base.py``: shared attributes and resolvers), ``SamplesStatistics``
     (``statistics.py``), ``SamplesPlots`` (``plots.py``) and ``SamplesReports``
-    (``html_report.py``, the direct base of ``Samples``) -- so ``Samples`` keeps exactly
-    the public API it had as a single 2400-line module (WS9b).
+    (``html_report.py``, the direct base of ``Samples``).
 
-    Note (WS9b): the former ``load_posterior_surrogate`` argument was REMOVED. The
-    ``samples`` CSV has never had a surrogate-posterior column (only ``multiplicity``,
-    ``par_*`` and ``log_posterior``), so the option could only ever raise ``IndexError``
-    (finding P1).
+    The ``samples`` CSV has the columns ``multiplicity``, ``par_*`` and ``log_posterior``
+    (no surrogate-posterior column).
     """
 
     def __init__(self, no_parameters: int, samples_dir: str,
@@ -137,7 +132,7 @@ class Samples(SamplesReports):
         Args:
             no_parameters: must equal the run's ``configuration.no_parameters``.
             samples_dir: the run's output_dir (for a lineage: the NEWEST run's).
-            decompress_samples, load_posterior, debug: as before.
+            decompress_samples, load_posterior, debug: flags, defaults as in the signature.
             include_previous: a run made by ``SamplingRun.continue_sampling`` continues earlier
                 runs (its lineage, ``modules.run_data.read_lineage``). ``None`` (default): load the
                 whole lineage iff every run of it sampled the same ``Problem``
@@ -148,7 +143,7 @@ class Samples(SamplesReports):
                 ``True``: this run's ``post_processing_output/selection.json``, created with the
                 defaults (every chain; the ``is_excluded`` and ``burn_in`` stages with include 0) if
                 missing; a path: that file (must exist); a dict: a selection in the file's layout.
-                Since 2026-10-09 the selection does NOT remove anything at load: every chain of
+                The selection does NOT remove anything at load: every chain of
                 every stage is loaded (``chain_indices`` = all chains), the validated mask is
                 stored (``selection_mask``, ``selection_burn_in``) and :meth:`posterior_view`
                 returns the posterior subset (the chains with ``include = 1``, their ``burn_in``
@@ -204,7 +199,7 @@ class Samples(SamplesReports):
 
     def _apply_selection(self, selection, samples_dir: str) -> None:
         """Resolve ``selection`` (see ``__init__``) into ``selection_mask``/``selection_burn_in``;
-        ``chain_indices``/``_selected_samples`` hold EVERY chain (2026-10-09)."""
+        ``chain_indices``/``_selected_samples`` hold EVERY chain."""
         self.selection_path: str | None = None
         self.selection_created = False
         self.selection_content: dict | None = None
@@ -249,7 +244,7 @@ class Samples(SamplesReports):
 
     def posterior_view(self) -> "Samples":
         """
-        The posterior subset of this ``Samples`` (2026-10-09): a shallow copy whose per-stage chain
+        The posterior subset of this ``Samples``: a shallow copy whose per-stage chain
         lists hold only the chains with ``include = 1`` in the selection, each without its
         ``burn_in`` leading compressed rows, and whose ``notes``/``subchain_stats``/``adaptive_stats``
         (and the ``summary`` built from them) are filtered to those chains. The arrays are SHARED
@@ -314,7 +309,7 @@ class Samples(SamplesReports):
     def load_carry_over(self):
         """``carry_over[stage]``: ``(carry_over, summary)`` dict pair handed from this stage to
         the next one (``modules.continuation.save_carry_over``/``load_carry_over``), ``None``
-        for a non-adaptive stage or one written before this file existed (2026-09-21)."""
+        for a stage that wrote no carry-over file."""
         self.carry_over = list(self.run_data.carry_over)
 
     def summarize(self):
@@ -327,8 +322,8 @@ class Samples(SamplesReports):
         # create pandas data frame containing sums of dataframes in self.notes:
         summary = pd.DataFrame()
         for notes in self.notes:
-            # every counter column, by name: "seed" is not a counter (it was the last column until
-            # out_of_bounds was appended after it, S0 2026-10-09; older runs lack out_of_bounds)
+            # every counter column, by name: "seed" is not a counter (older runs lack the
+            # out_of_bounds column)
             summary = pd.concat([summary, notes.drop(columns=["seed"], errors="ignore").sum()], axis=1)
         # transpose data frame:
         summary = summary.T
@@ -358,7 +353,7 @@ class Samples(SamplesReports):
         self.summary = summary
 
     def get_summary(self, csv_filepath: str | None = None):
-        # every column on one row per stage (pandas would otherwise elide the middle columns), 2026-10-09
+        # every column on one row per stage (pandas would otherwise elide the middle columns)
         with pd.option_context("display.max_columns", None, "display.width", 10_000,
                                "display.float_format", lambda v: f"{v:.4g}"):
             print(self.summary.to_string(), flush=True)

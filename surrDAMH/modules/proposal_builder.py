@@ -9,11 +9,9 @@ configuration attributes ``no_parameters`` / ``use_surrogate_gradients`` and the
 prior distribution, so that ``surrDAMH.runner_local`` can reuse it without
 importing ``surrDAMH.process_SAMPLER`` (which imports ``mpi4py``).
 
-The logic started as a verbatim extraction of the block that used to live inline in
-``process_SAMPLER.run_SAMPLER`` (seed usage is still exactly that block's). It is also the one
-place that resolves the ``Stage`` fields left ``None`` against the ``carried`` hand-over of the
-previous adaptive stages, and that maps ``Stage.adaptive`` to the adaptive proposal class of
-each proposal spec class (``surrDAMH.proposals``, 2026-09-21).
+This module is the one place that resolves the ``Stage`` fields left ``None`` against the
+``carried`` hand-over of the previous adaptive stages, and that maps ``Stage.adaptive`` to the
+adaptive proposal class of each proposal spec class (``surrDAMH.proposals``).
 """
 
 from __future__ import annotations
@@ -41,8 +39,7 @@ def _prior_is_gaussian(prior: Distribution) -> bool:
 
     ``PCN.get_log_acceptance_probability`` drops the prior ratio, which is only correct
     when the internal prior really is that Gaussian. ``Normal`` and
-    ``PriorIndependentComponents`` (whose internal prior is standard normal by design,
-    see ``tests/unit/test_distributions.py::TestPriorIndependentComponentsLogpdfDesign``)
+    ``PriorIndependentComponents`` (whose internal prior is standard normal by design)
     qualify. ``FromScipy`` is rejected unconditionally: a frozen
     ``scipy.stats.multivariate_normal`` exposes no public attribute identifying its
     distribution family (only the private ``_dist``), and a frozen univariate
@@ -58,7 +55,7 @@ def _default_adaptive_random_walk_covariance(prior: Distribution, no_parameters:
                                               stage_index: int | None):
     """
     Starting covariance of an adaptive random walk whose stage left ``RandomWalk.scale=None``
-    and that has nothing to carry over (2026-09-21).
+    and that has nothing to carry over.
 
     ``GaussRandomWalk_adaptive`` learns both scale and shape and keeps the effective covariance
     continuous when its covariance estimate replaces the starting one, so the starting point
@@ -92,21 +89,21 @@ def _slice_prior(prior: Distribution, group: list[int]):
     return mean, cov[group]
 
 
-#: relative tolerance under which two resolved Hamiltonian masses count as "the same mass" (C1);
-#: kept for reference -- the continuation decision uses DA_CONTINUE_MASS_TOLERANCE since C1b
+#: relative tolerance under which two resolved Hamiltonian masses count as "the same mass"
+#: (used by ``_same_mass``; the dual-averaging continuation uses DA_CONTINUE_MASS_TOLERANCE)
 MASS_UNCHANGED_RTOL = 1e-12
-#: C1b (2026-10-11) placeholder: a following adaptive Hamiltonian stage CONTINUES the carried dual
+#: Placeholder value: a following adaptive Hamiltonian stage CONTINUES the carried dual
 #: averaging when the relative spectral-norm change of the mass ``||M_new - M_old||_2 / ||M_old||_2``
 #: is at most this; otherwise it restarts from the rescaled carried step (``mass_change_step_factor``)
 DA_CONTINUE_MASS_TOLERANCE = 0.2
-#: C1b placeholder: restart offset after a large mass change, ``mu = log(DA_RESTART_FACTOR * eps0)``
-#: (the fresh-recursion default is 10: the rescaled carried step is already close, so a small push)
+#: Placeholder value: restart offset after a large mass change, ``mu = log(DA_RESTART_FACTOR * eps0)``
+#: (a fresh recursion uses 10; the rescaled carried step is already close, so a small push)
 DA_RESTART_FACTOR = 2.0
 
 
 def _resolve_hamiltonian_mass(spec, no_parameters: int, statistics: PosteriorStatistics | None,
                               stage_index) -> tuple:
-    """``(sd_or_cov for the runtime class, mass source string)`` of a ``Hamiltonian`` spec (C1).
+    """``(sd_or_cov for the runtime class, mass source string)`` of a ``Hamiltonian`` spec.
 
     ``mass="covariance"``: the regularised precision ``statistics.precision()`` once the
     statistics hold ``MASS_MIN_STATES`` states, else the identity (``1.0``, i.e. exactly a
@@ -134,7 +131,7 @@ def _same_mass(mass_a, mass_b) -> bool:
 
 
 def relative_mass_change(mass_new, mass_old) -> float:
-    """``r = ||M_new - M_old||_2 / ||M_old||_2`` (spectral norms) of two full ``(d, d)`` masses (C1b);
+    """``r = ||M_new - M_old||_2 / ||M_old||_2`` (spectral norms) of two full ``(d, d)`` masses;
     ``inf`` for different shapes or a degenerate ``M_old``."""
     new, old = np.asarray(mass_new, dtype=float), np.asarray(mass_old, dtype=float)
     if new.shape != old.shape or new.ndim != 2:
@@ -148,7 +145,7 @@ def relative_mass_change(mass_new, mass_old) -> float:
 def mass_change_step_factor(mass_new, mass_old) -> float:
     """
     Factor by which the leapfrog step should change when the mass changes from ``M_old`` to
-    ``M_new`` with the target fixed (C1b): ``(det M_new / det M_old)^(1 / (2d))``.
+    ``M_new`` with the target fixed: ``(det M_new / det M_old)^(1 / (2d))``.
 
     Derivation, for ``H = U(q) + 1/2 p^T M^-1 p``: with ``M^-1 = L L^T`` and ``q = L z`` the
     leapfrog (and the dimension-robust splitting) with mass ``M`` and step ``eps`` is exactly the
@@ -159,10 +156,9 @@ def mass_change_step_factor(mass_new, mass_old) -> float:
     geometric mean as the "typical" eigenvalue, ``det(M Sigma)^(1/(2d))``, the target cancels in
     the ratio: ``eps_new / eps_old = (det M_new / det M_old)^(1/(2d))``. For ``M = Sigma_hat^-1``
     this is ``(det Sigma_hat_old / det Sigma_hat_new)^(1/(2d))``: a LARGER covariance estimate
-    (lighter mass, faster velocities ``M^-1 p``) needs a SMALLER step. (The spec's tentative
-    ``sqrt(det Sigma_hat_new / det Sigma_hat_old)^(1/d)`` has the inverse exponent; checked:
-    ``Sigma_hat_new = 2 Sigma_hat_old`` doubles the velocity variance, the step must shrink by
-    ``1/sqrt 2``, which this factor gives.) ``1.0`` if a determinant is not positive/finite.
+    (lighter mass, faster velocities ``M^-1 p``) needs a SMALLER step (``Sigma_hat_new =
+    2 Sigma_hat_old`` doubles the velocity variance and shrinks the step by ``1/sqrt 2``).
+    ``1.0`` if a determinant is not positive/finite.
     """
     new, old = np.asarray(mass_new, dtype=float), np.asarray(mass_old, dtype=float)
     d = new.shape[0]
@@ -200,7 +196,7 @@ def _build_simple(spec, no_parameters: int, prior: Distribution, seed: int, carr
             if beta is None:
                 beta = carried.get("beta", 0.5)
         else:
-            # generalized pCN (2026-11-24): identity prior covariance (any mean); its beta is carried
+            # generalized pCN: identity prior covariance (any mean); its beta is carried
             # under "beta_generalized", and only between stages with the same reference_cov (fingerprint)
             if not proposals.is_unit_covariance(prior_sd_or_cov):
                 raise ValueError(
@@ -231,9 +227,9 @@ def _build_simple(spec, no_parameters: int, prior: Distribution, seed: int, carr
             **generalized_kwargs,
         )
     if isinstance(spec, Hamiltonian):
-        # The carried random-walk covariance is deliberately NOT used as the mass: `16` §5
-        # item 5 measured M = cov as a poor mass. M = cov^-1 is the good one: mass="covariance"
-        # (C1) takes it from the chain's posterior statistics, resolved here, at stage start.
+        # The carried random-walk covariance is deliberately NOT used as the mass. The mass
+        # M = cov^-1 is taken from the chain's posterior statistics (mass="covariance"),
+        # resolved here, at stage start.
         step_size = spec.step_size
         if step_size is None:
             step_size = carried.get("step_size", 0.1)
@@ -257,7 +253,7 @@ def _build_simple(spec, no_parameters: int, prior: Distribution, seed: int, carr
             likelihood_weight=getattr(spec, "likelihood_weight", 1.0),
             **adaptive_kwargs,
         )
-        # dual-averaging carry (C1, rule of C1b): when this stage adapts from the carried step,
+        # dual-averaging carry: when this stage adapts from the carried step,
         # continue the previous adaptive Hamiltonian stage's recursion if the mass changed by at
         # most DA_CONTINUE_MASS_TOLERANCE (relative spectral norm); else restart it from the
         # carried step rescaled to the new mass, with the small offset DA_RESTART_FACTOR
@@ -288,18 +284,18 @@ def _build_simple(spec, no_parameters: int, prior: Distribution, seed: int, carr
                                "step_size_initial": step_size_initial,
                                "dual_averaging": dual_averaging,
                                "mass_change_r": mass_change}
-        if proposal.max_num_steps != proposals.INTEGRATION_TIME_MAX_STEPS:  # only a non-default cap (default manifests unchanged)
+        if proposal.max_num_steps != proposals.INTEGRATION_TIME_MAX_STEPS:  # only a non-default cap is recorded
             proposal.resolution["max_num_steps"] = proposal.max_num_steps
-        if proposal.tempering_on:  # C3: only for a tempered proposal (existing manifests unchanged)
+        if proposal.tempering_on:  # only for a tempered proposal
             proposal.resolution["tempered_fraction"] = proposal.tempered_fraction
             proposal.resolution["tempered_beta"] = proposal.tempered_beta
-        if proposal.flattening_on:  # note 32: only for a flattened proposal (existing manifests unchanged)
+        if proposal.flattening_on:  # only for a flattened proposal
             proposal.resolution["likelihood_weight"] = proposal.likelihood_weight
         return proposal
     assert isinstance(spec, RandomWalk), type(spec)
     if spec.adaptive:
-        # C1: the shape is estimated from the chain's shared posterior statistics (None = private).
-        # 2026-11-19: the spec's own scale is passed at construction, where a non-isotropic one
+        # The shape is estimated from the chain's shared posterior statistics (None = private).
+        # The spec's own scale is passed at construction, where a non-isotropic one
         # becomes the shape's shrinkage target; a carried or prior-derived start is set only by
         # set_covariance below and is never a target. adapt_shape=False: only the scale adapts.
         start = {} if spec.scale is None else {"sd_or_cov": spec.scale}
@@ -313,8 +309,8 @@ def _build_simple(spec, no_parameters: int, prior: Distribution, seed: int, carr
         sd_or_cov = carried.get("scale")
     if sd_or_cov is None:
         if not spec.adaptive and warn_fixed_default:
-            # 2026-09-21 (author decision): warn instead of raising -- a fixed random walk
-            # cannot recover from a wrong scale, so the user should know it was guessed
+            # warn instead of raising: a fixed random walk cannot recover from a wrong scale,
+            # so the user should know it was guessed
             print(f"Warning: stage {stage_index}: RandomWalk(adaptive=False) without a scale and no "
                   "earlier adaptive stage provides one; using the prior covariance scaled by "
                   "2.38^2/d for the WHOLE stage (give scale=..., or leave adaptive on to tune it)",
@@ -332,12 +328,12 @@ def _build_simple(spec, no_parameters: int, prior: Distribution, seed: int, carr
 def _build_mixture(spec: Mixture, conf, prior: Distribution, seed: int, carried: dict, stage_index,
                    statistics: PosteriorStatistics | None) -> Proposal:
     """
-    Runtime proposal of a ``Mixture`` spec (C2, 2026-10-12): every component is built by
+    Runtime proposal of a ``Mixture`` spec: every component is built by
     ``_build_simple`` exactly as a bare stage proposal (full dimension, the full prior, the merged
     ``carried`` dict and the chain's ``statistics``) with the seed ``subproposal_seed(seed, k)``,
     and wrapped in a ``BlockProposal`` whose every group is all parameters (``is_mixture=True``).
 
-    V1 carry-over rule (note 23 §4.1): the components hand their tuned values on under the flat
+    Carry-over rule: the components hand their tuned values on under the flat
     keys of their type (``scale``/``beta``/``step_size``...), so two ADAPTIVE components of one
     type would overwrite each other's carry-over -- refused here. Fixed duplicates are fine.
     """
@@ -381,24 +377,24 @@ def build_proposal(stage: Stage, conf: "Configuration", prior: Distribution, see
             a random walk that has no ``scale`` and nothing to carry over).
         seed: seed of the proposal's random generator.
         carried: merged carry-over of every previous adaptive stage of this run
-            (``Proposal.carry_over()`` keyed by the spec's step field, 2026-09-21: ``"scale"``
+            (``Proposal.carry_over()`` keyed by the spec's step field: ``"scale"``
             from an adaptive random walk, ``"beta"`` from an adaptive pCN stage (default 0.5),
             ``"step_size"`` from an adaptive Hamiltonian stage (default 0.1)). It supplies the
-            value of every step field left ``None``; a generalized pCN (``PCN(reference_cov=...)``,
-            2026-11-24) reads ``"beta_generalized"`` instead, and only when the carried
+            value of every step field left ``None``; a generalized pCN (``PCN(reference_cov=...)``)
+            reads ``"beta_generalized"`` instead, and only when the carried
             ``"beta_generalized_reference"`` fingerprint equals its own ``reference_cov``'s
             (default 0.5). A random walk with ``scale=None`` and
             nothing to carry over starts from the prior-derived default of
             ``_default_adaptive_random_walk_covariance``; a non-adaptive one additionally prints
             a warning, since that guess is then used for the whole stage.
         stage_index: index of the stage in the list of stages (only used in messages).
-        statistics: the chain's persistent ``PosteriorStatistics`` (C1): read by an adaptive
+        statistics: the chain's persistent ``PosteriorStatistics``: read by an adaptive
             random walk (its shape) and by ``Hamiltonian(mass="covariance")`` (its mass, resolved
             now). ``None``: a private object / the identity mass. A Hamiltonian's carried
             ``"dual_averaging"`` state is continued when the resolved mass is within
             ``DA_CONTINUE_MASS_TOLERANCE`` (relative spectral norm) of the carried
             ``"hamiltonian_mass"``, else restarted from the carried step times
-            ``mass_change_step_factor`` (C1b); the runtime Hamiltonian records what was resolved
+            ``mass_change_step_factor``; the runtime Hamiltonian records what was resolved
             in its ``resolution`` dict (mass source, integration time and jitter, dual averaging
             branch, relative mass change ``mass_change_r``).
 
@@ -407,13 +403,13 @@ def build_proposal(stage: Stage, conf: "Configuration", prior: Distribution, see
 
     A ``Block`` builds its sub-proposals in group dimension without carry-over or shared
     statistics; a ``Mixture`` builds every component like a bare proposal of the stage (full
-    dimension, ``carried``, ``statistics``) and wraps both in a ``BlockProposal`` (C2).
+    dimension, ``carried``, ``statistics``) and wraps both in a ``BlockProposal``.
 
     Raises:
         ValueError: ``PCN`` (also as a ``Block``/``Mixture`` component) with a non-Gaussian
             internal prior; a ``PCN(reference_cov=...)`` with a non-identity internal prior
-            covariance, of the wrong shape, or inside a ``Block`` (2026-11-24); a ``Mixture`` with
-            two adaptive components of one type (V1 carry-over rule, C2).
+            covariance, of the wrong shape, or inside a ``Block``; a ``Mixture`` with
+            two adaptive components of one type.
         AssertionError: a gradient-needing proposal (incl. a Block/Mixture containing one)
             without ``conf.use_surrogate_gradients`` in effect.
     """
@@ -422,8 +418,8 @@ def build_proposal(stage: Stage, conf: "Configuration", prior: Distribution, see
 
     if isinstance(spec, Block):
         sub_proposals = []
-        # C2 (2026-10-12): sub-proposals may adapt (BlockProposal.adapt forwards to the one that
-        # proposed; the G2 guard is gone). They are built in group dimension with carried={} and
+        # Sub-proposals may adapt (BlockProposal.adapt forwards to the one that
+        # proposed). They are built in group dimension with carried={} and
         # no shared statistics (an adaptive random walk keeps a private one of its group), and the
         # block hands nothing over (BlockProposal.carry_over() is {} for a block).
         for k, (group, sub_spec) in enumerate(zip(spec.groups, spec.proposals)):
@@ -452,10 +448,9 @@ def build_proposal(stage: Stage, conf: "Configuration", prior: Distribution, see
         my_Prop = _build_simple(spec, no_parameters=conf.no_parameters, prior=prior, seed=seed,
                                 carried=carried, conf=conf, stage_index=stage_index, statistics=statistics)
 
-    # Generalises the former Hamiltonian-only / HamiltonianInfinite-only asserts (B3) to any
-    # proposal that needs gradients, including a BlockProposal whose sub-proposals include a
-    # Hamiltonian one (BlockProposal.__init__ sets its own needs_gradients to True iff any
-    # sub-proposal needs gradients). Same message and exception type as before: one code path.
+    # Applies to any proposal that needs gradients, including a BlockProposal whose
+    # sub-proposals include a Hamiltonian one (BlockProposal sets its own needs_gradients to
+    # True iff any sub-proposal needs gradients).
     assert not getattr(my_Prop, "needs_gradients", False) or conf.use_surrogate_gradients, \
         "Hamiltonian proposals need use_surrogate_gradients=True (it may have been disabled by Problem.run_sampling, see warnings)"
     return my_Prop
@@ -466,35 +461,35 @@ def build_exact_step_proposal(conf: "Configuration", prior: Distribution, seed: 
                               statistics: PosteriorStatistics | None = None,
                               scale: float | None = None, kind: str = "random_walk") -> Proposal:
     """
-    The exact step's own proposal of a DAMH stage with ``Stage.exact_step_probability > 0``
-    (S2, 2026-10-09): the spec ``RandomWalk()`` -- adaptive, starting from the carried
-    ``"scale"`` when an earlier adaptive random-walk stage handed one over, else from the
-    prior-derived default -- built exactly like a stage proposal, with its own ``seed``
+    (experimental) The exact step's own proposal of a DAMH stage with
+    ``Stage.exact_step_probability > 0``: the spec ``RandomWalk()`` -- adaptive, starting from the
+    carried ``"scale"`` when an earlier adaptive random-walk stage handed one over, else from the
+    prior-derived default -- built like a stage proposal, with its own ``seed``
     (``seed0 + EXACT_PROPOSAL_SEED_OFFSET``). Its SCALE adapts on the exact step's own
     acceptances; it is not pooled across ranks, not carried over and its adaptation trace is not
     written.
 
-    Shape (C1b, 2026-10-11): ``statistics`` = the chain's shared ``PosteriorStatistics`` (both
-    runners pass it, as for the stage's random walk). The exact random walk then reads its shape
-    from them: immediately at construction when they already hold ``warmup`` (100) states (the
-    carried / default scale is kept as the trace of the effective covariance, the shape replaced),
-    and at every ``period``-th of its own ``adapt()`` calls afterwards. It never updates them: the
-    algorithm updates the shared object once per outer iteration, exact steps included, so there
-    is no double count. ``statistics=None``: a PRIVATE object updated by its own ``adapt()`` (the
-    S2/C1 behaviour). ``carried`` is read, never modified.
+    Shape: ``statistics`` = the chain's shared ``PosteriorStatistics`` (both runners pass it, as
+    for the stage's random walk). The exact random walk reads its shape from them: immediately at
+    construction when they already hold ``warmup`` (100) states (the carried / default scale is
+    kept as the trace of the effective covariance, the shape replaced), and at every
+    ``period``-th of its own ``adapt()`` calls afterwards. It never updates them: the algorithm
+    updates the shared object once per outer iteration, exact steps included.
+    ``statistics=None``: a PRIVATE object updated by its own ``adapt()``. ``carried`` is read,
+    never modified.
 
-    Fixed scale (``Stage.exact_step_scale``, study 29, 2026-10-12): ``scale`` given = a NON-adaptive
+    Fixed scale (``Stage.exact_step_scale``): ``scale`` given = a NON-adaptive
     ``GaussRandomWalk`` with covariance ``scale * (2.38^2 / d) * Sigma_hat``, ``Sigma_hat`` =
-    ``statistics.covariance()`` now (stage start) when the statistics hold ``MASS_MIN_STATES`` states,
-    else the identity with a printed note. Same ``seed``. The proposal carries a ``resolution`` dict
-    (``exact_step_scale``, ``exact_step_covariance_source``, ``exact_step_covariance_trace``).
-    ``scale=None``: the adaptive random walk above (unchanged).
+    ``statistics.covariance()`` at stage start when the statistics hold ``MASS_MIN_STATES``
+    states, else the identity with a printed note. Same ``seed``. The proposal carries a
+    ``resolution`` dict (``exact_step_scale``, ``exact_step_covariance_source``,
+    ``exact_step_covariance_trace``). ``scale=None``: the adaptive random walk above.
 
-    Prior proposal (``Stage.exact_step_proposal``, 2026-10-23, paper §6.5): ``kind="prior"`` returns
-    a ``prior_proposal.PriorIndependence`` (independence sampler ``y ~ prior`` in the internal space,
-    acceptance ``min{1, L(y)/L(x)}``, nothing adapts) seeded with the same ``seed``; ``carried`` and
-    ``statistics`` are not used, and ``scale`` must be ``None`` (``Stage`` refuses the combination).
-    ``kind="random_walk"`` (default) is everything above, unchanged.
+    Prior proposal (``Stage.exact_step_proposal``): ``kind="prior"`` returns a
+    ``prior_proposal.PriorIndependence`` (independence sampler ``y ~ prior`` in the internal
+    space, acceptance ``min{1, L(y)/L(x)}``, nothing adapts) seeded with the same ``seed``;
+    ``carried`` and ``statistics`` are not used, and ``scale`` must be ``None`` (``Stage``
+    refuses the combination). ``kind="random_walk"`` (default) is everything above.
     """
     if kind == "prior":
         if scale is not None:

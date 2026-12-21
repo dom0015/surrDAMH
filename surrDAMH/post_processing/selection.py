@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-The selection mask of a report (2026-10-08, layout simplified 2026-10-09): which (stage, chain)
+The selection mask of a report: which (stage, chain)
 pairs of a run -- or of a lineage of continued runs -- form the posterior (the pooled statistics),
 and, optionally, how many leading compressed rows of each included chain are dropped.
 
@@ -9,7 +9,7 @@ It lives in ``<output_dir>/post_processing_output/selection.json`` of the run th
 written for (the newest run of a lineage). ``SamplingRun.write_report()`` creates it with the
 defaults on first use and applies it on every later call; editing the file and calling
 ``SamplingRun.load(output_dir).write_report()`` again is the re-run loop. The run manifest is
-never modified; the file itself is the record of what was dropped. Layout (2026-10-09)::
+never modified; the file itself is the record of what was dropped. Layout::
 
     {"posterior": {"alg0000_MH-adaptive": [0, 0], "alg0001_DAMH-SMU": [1, 1]},
      "runs": ["<dir0>", "<dir1>"],
@@ -21,15 +21,15 @@ indexed by the chain's ORIGINAL number, the position of its ``rank%04d`` file; o
 the loaded run(s), in stage order. ``runs`` is written only when the lineage has more than one run
 (informational: the absolute output directory of every run it spans; the loader does not read it).
 ``drop_first_rows[stage][c]`` (leading compressed rows left out of the posterior, an expert entry)
-is OPTIONAL and NEVER written by default; a stage/chain absent from it drops 0 rows. There is no
-``format``/``lineage``/``stages``/``is_excluded``/``burn_in_stage``/``recommended`` any more (that
-layout, used 2026-10-08/09, is rejected with a message to delete the file).
+is OPTIONAL and NEVER written by default; a stage/chain absent from it drops 0 rows. A file with the
+old keys ``format``/``lineage``/``stages``/``is_excluded``/``burn_in_stage``/``recommended`` is
+rejected with a message to delete it.
 
-The validated mask returned by :func:`validate_selection`/:func:`read_selection` keeps its
-pre-2026-10-09 shape, ``{stage_name: {"include": [...], "burn_in": [...]}}`` (every consumer in
-``post_processing/loading.py`` reads only that shape, unaffected by this file's layout).
+The validated mask returned by :func:`validate_selection`/:func:`read_selection` has the
+shape ``{stage_name: {"include": [...], "burn_in": [...]}}`` (the only shape
+``post_processing/loading.py`` reads).
 
-Since 2026-10-09 the mask selects the posterior only: every chain of every stage is loaded and
+The mask selects the posterior only: every chain of every stage is loaded and
 shown in the report, the pooled sections use ``Samples.posterior_view()``.
 """
 
@@ -43,9 +43,9 @@ from surrDAMH.modules.run_data import RunData
 
 SELECTION_FILENAME = "selection.json"
 
-_OLD_LAYOUT_MESSAGE = ("the selection file layout changed on 2026-10-09 (the old \"format\"/"
+_OLD_LAYOUT_MESSAGE = ("the selection file has an old layout (the \"format\"/"
                        "\"lineage\"/\"stages\"/\"is_excluded\"/\"burn_in_stage\"/\"recommended\" keys "
-                       "are gone, replaced by \"posterior\"/\"runs\"/\"drop_first_rows\"); delete "
+                       "are replaced by \"posterior\"/\"runs\"/\"drop_first_rows\"); delete "
                        "this file so it is re-created with the defaults.")
 
 
@@ -98,7 +98,7 @@ def default_selection(run_data: RunData) -> dict[str, Any]:
 
 
 def write_selection(path: str, selection: dict[str, Any]) -> str:
-    """Write ``selection`` to ``path`` (2026-10-09 layout): ``indent=1``, but with each stage's
+    """Write ``selection`` to ``path`` ``indent=1``, but with each stage's
     chain list kept on one line -- plain ``json.dump(..., indent=1)`` would otherwise put one list
     element per line. Return the path."""
     directory = os.path.dirname(path)
@@ -134,12 +134,12 @@ def validate_selection(selection: Any, run_data: RunData, source: str) -> dict[s
     """
     Check ``selection`` against the loaded run(s) and return ``{stage_name: {"include": [...],
     "burn_in": [...]}}`` for every loaded stage (``"burn_in"`` holds ``drop_first_rows``, kept under
-    its pre-2026-10-09 key since that is the shape every other module reads). Stages in the
+    the key ``"burn_in"``, the shape every other module reads). Stages in the
     selection that are not loaded (e.g. earlier runs of a lineage read with
     ``include_previous=False``) are ignored.
 
     Raises:
-        ValueError: (naming ``source`` and the stage) the file still has the pre-2026-10-09
+        ValueError: (naming ``source`` and the stage) the file still has the old
             ``"stages"`` layout; not a selection file (no ``"posterior"`` object); a loaded stage is
             missing from ``"posterior"``; ``posterior``/``drop_first_rows`` do not have one entry per
             chain (rank file) of that stage; a ``posterior`` entry is not 0/1; a

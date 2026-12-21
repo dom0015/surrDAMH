@@ -72,16 +72,16 @@ class StageResult:
     counter_accepted: int
     counter_rejected: int
     counter_prerejected: int
-    counter_out_of_bounds: int = 0  # proposals outside the prior bound, rejected unevaluated (S0)
-    # S2 (2026-10-09), DAMH stages only: exact steps (all / accepted), audited pre-rejected
+    counter_out_of_bounds: int = 0  # proposals outside the prior bound, rejected unevaluated
+    # DAMH stages only: exact steps (all / accepted), audited pre-rejected
     # proposals and the audits with log L - log L~ > AUDIT_HIDDEN_NATS
     counter_exact_steps: int = 0
     counter_exact_accepted: int = 0
     counter_audited: int = 0
     counter_audit_hidden: int = 0
-    # S3 (2026-10-09): evaluators averaged into the installed one (Stage.polyak_averaging), 0 when off
+    # evaluators averaged into the installed one (Stage.polyak_averaging), 0 when off
     counter_polyak_updates: int = 0
-    # 2026-10-23 (Stage.installation): committed installs / versions received during the stage
+    # (Stage.installation) committed installs / versions received during the stage
     # (both without the stage-start one); 0 when no rule is set
     counter_installations: int = 0
     counter_versions_received: int = 0
@@ -116,7 +116,7 @@ def _get_initial_sample(conf: Configuration, prior: Distribution, no_stages: int
     """Initial sample of the local chain; mirrors ``run_SAMPLER`` for rank 0.
 
     The ``rvs``-based branches draw from the same per-rank generator as ``run_SAMPLER``
-    (``initial_sample_seed(no_stages, 0)``, G4), so chain-0 reproduction also holds for
+    (``initial_sample_seed(no_stages, 0)``), so chain-0 reproduction also holds for
     ``initial_sample_type="prior"``/``"user_specified"``.
     """
     generation_offset = conf_seed_offset(conf)
@@ -143,8 +143,8 @@ def run_local(conf: Configuration, prior: Distribution, likelihood: Distribution
     """
     Run all sampling stages of a single chain in one process (no MPI roles).
 
-    Internal engine of ``surrDAMH.Problem.run_sampling_local`` (2026-10-08); not exported from
-    the package any more. Scripts use ``problem.run_sampling_local(conf, stages, ...)``, which
+    Internal engine of ``surrDAMH.Problem.run_sampling_local``; not exported from
+    the package. Scripts use ``problem.run_sampling_local(conf, stages, ...)``, which
     resolves the problem sizes into ``conf`` and loads continued samples before calling this.
 
     Args:
@@ -163,20 +163,20 @@ def run_local(conf: Configuration, prior: Distribution, likelihood: Distribution
             the settings and its resolved sizes are recorded under ``"problem"`` in the manifest.
         initial_carry_over: merged proposal carry-over of the earlier runs of a lineage; seeds
             the hand-over dict of the stage loop (``SamplingRun.continue_sampling_local``).
-        initial_sample_is_carried_over: A30 flag of the first stage (the initial state was
+        initial_sample_is_carried_over: flag of the first stage (the initial state was
             already written by the previous run).
         lineage: the manifest's ``"lineage"`` entry of a continued run (``None``: a plain run,
             no entry is written).
         auto: the manifest's ``"auto"`` entry of an automatic run (``Problem.run_sampling_local_auto``;
             ``None``: no entry is written).
         error_model_heldout: ``(parameters, observations)`` of a held-out set pooled with the
-            snapshots for the surrogate error model (S1; ``run_sampling_local_auto`` passes its set).
+            snapshots for the surrogate error model (``run_sampling_local_auto`` passes its set).
 
     Returns:
         ``SamplingResult`` with one ``StageResult`` per stage.
     """
     check_stage_list(stages)
-    prior = standardize_prior(prior)  # same internal space as Problem (2026-09-22); no-op for a Problem's prior
+    prior = standardize_prior(prior)  # same internal space as Problem; no-op for a Problem's prior
     if conf.use_collector or conf.use_solvers_pool:
         raise ValueError("run_local() requires a configuration with use_collector=False and use_solvers_pool=False "
                          "(the local runner replaces the collector and the solvers pool)")
@@ -186,12 +186,12 @@ def run_local(conf: Configuration, prior: Distribution, likelihood: Distribution
         raise ValueError("run_local() accepts either 'updater' (surrogate is trained in process) or 'evaluator' "
                          "(fixed surrogate), not both")
 
-    # Configuration.torch_threads (WS4/2026-09-18): before anything evaluates/trains a network
+    # Configuration.torch_threads: before anything evaluates/trains a network
     # and before the run manifest is built at the end of this function (so
     # manifest["environment"]["torch_num_threads"] records the effective value).
     apply_torch_threads(conf)
 
-    # effective settings, once (WS5); same block as Problem.run_sampling() prints on rank 0 (debug)
+    # effective settings, once; same block as Problem.run_sampling() prints on rank 0 (debug)
     print(conf.describe(), flush=True)
     if problem is not None:
         print(problem.describe(), flush=True)
@@ -204,7 +204,7 @@ def run_local(conf: Configuration, prior: Distribution, likelihood: Distribution
     evaluator_provider: LocalSurrogateManager | LocalEvaluatorProvider | None = None
     if updater is not None:
         updater.set_use_gradients(conf.use_surrogate_gradients)
-        # WS6: same hook as Problem.run_sampling -- an updater configured with
+        # same hook as Problem.run_sampling -- an updater configured with
         # output_normalization="likelihood" takes its statistics from the likelihood here,
         # before any snapshot is added.
         apply_output_normalization_from_likelihood(updater, likelihood)
@@ -228,19 +228,19 @@ def run_local(conf: Configuration, prior: Distribution, likelihood: Distribution
     initial_sample = _get_initial_sample(conf, prior, no_stages_seed)
     print(f"Local sampler started with {describe_initial_sample_type(conf)} initial sample"
           + (f": {initial_sample.parameters}" if conf.debug else ""), flush=True)
-    # bounded prior (S0): the chain must start inside the box
+    # bounded prior: the chain must start inside the box
     alg.check_initial_sample_in_box(prior, initial_sample.parameters, f"chain {LOCAL_RANK_WORLD} (local run)")
 
     result = SamplingResult()
     # merged carry-over of the adaptive stages so far, exactly as in process_SAMPLER
     carried: dict = dict(initial_carry_over) if initial_carry_over else {}
-    # A30 (see AlgorithmBase's docstring); set exactly as in process_SAMPLER
+    # (see AlgorithmBase's docstring); set exactly as in process_SAMPLER
     initial_sample_is_carried_over = bool(initial_sample_is_carried_over)
     if initial_carry_over:
         for key, value in sorted(initial_carry_over.items()):
             print("Local sampler - carry-over from the previous run", key + ":",
                   np.asarray(value, dtype=float).ravel().tolist(), flush=True)
-    # C1: the chain's persistent posterior statistics, exactly as in process_SAMPLER
+    # the chain's persistent posterior statistics, exactly as in process_SAMPLER
     posterior_statistics = initial_posterior_statistics(carried, conf.no_parameters)
     proposal_resolution: list[dict] = []
 
@@ -253,8 +253,8 @@ def run_local(conf: Configuration, prior: Distribution, likelihood: Distribution
         posterior_statistics.begin_stage()  # as in process_SAMPLER
         proposal = build_proposal(stage=stage, conf=conf, prior=prior, seed=seed0+1,
                                   carried=carried, stage_index=i_global, statistics=posterior_statistics)
-        # S2: the exact step's own random walk (seed0 + 5), only when the stage uses it; or its prior
-        # proposal (Stage.exact_step_proposal="prior", 2026-10-23) on the same stream
+        # the exact step's own random walk (seed0 + 5), only when the stage uses it; or its prior
+        # proposal (Stage.exact_step_proposal="prior") on the same stream
         exact_proposal = None
         if stage.algorithm == "DAMH" and stage.exact_step_probability > 0.0:
             exact_proposal = build_exact_step_proposal(conf=conf, prior=prior, seed=seed0 + EXACT_PROPOSAL_SEED_OFFSET,
@@ -295,20 +295,19 @@ def run_local(conf: Configuration, prior: Distribution, likelihood: Distribution
                                  exact_step_seed=seed0 + EXACT_STEP_SEED_OFFSET,
                                  exact_proposal=exact_proposal,
                                  posterior_statistics=posterior_statistics,
-                                 # 2026-10-23: coins of Stage.installation=RandomisedInstallation
+                                 # coins of Stage.installation=RandomisedInstallation
                                  installation_seed=seed0 + INSTALLATION_SEED_OFFSET)
         alg_instance.run()
 
-        # C1: the "pooling" of the posterior statistics over one chain (the same stage-end code as
+        # the "pooling" of the posterior statistics over one chain (the same stage-end code as
         # process_SAMPLER applies to its Allgather buffer of increments, here with a single row, so
         # the carried statistics equal those of a one-sampler MPI run)
         posterior_statistics.finish_stage(posterior_statistics.stage_increment_vector()[None, :])
 
-        # carry-over of the adapted proposal for the next stage (2026-09-20). One chain, so the
+        # carry-over of the adapted proposal for the next stage. One chain, so the
         # "pooling" has a single row: ``set_pooled_state`` then keeps this chain's own adapted
         # state exactly, which is what makes a local run reproduce chain 0 of a one-sampler MPI
-        # run (an MPI run with several samplers pools their statistics and gets a different,
-        # better, carry-over -- as it did before, when it averaged their covariances).
+        # run (an MPI run with several samplers pools their states and gets a different carry-over).
         stage_carry_over: dict = {}
         summary: dict = {}
         if stage.adaptive:
@@ -316,11 +315,11 @@ def run_local(conf: Configuration, prior: Distribution, likelihood: Distribution
             proposal.set_pooled_state(buf[None, :])
             stage_carry_over = proposal.carry_over()
             summary = proposal.adapted_summary()
-        # C1b: burn-in discount of the statistics, exactly as in process_SAMPLER
+        # burn-in discount of the statistics, exactly as in process_SAMPLER
         statistics_discounted_from_n = discount_burn_in_statistics(stage, posterior_statistics, summary)
-        record_posterior_statistics(stage_carry_over, summary, posterior_statistics)  # C1, every stage
+        record_posterior_statistics(stage_carry_over, summary, posterior_statistics)  # every stage
         carried.update(stage_carry_over)
-        # same file as process_SAMPLER writes from sampler rank 0 (2026-09-21); a local
+        # same file as process_SAMPLER writes from sampler rank 0; a local
         # run has exactly one chain, so there is no rank to pick among
         save_carry_over(conf, stage.name, stage_carry_over, summary)
         proposal_resolution.append({"name": stage.name,
@@ -328,14 +327,14 @@ def run_local(conf: Configuration, prior: Distribution, likelihood: Distribution
                                     "posterior_statistics_n_end": int(posterior_statistics.n),
                                     "posterior_statistics_discounted_from_n": statistics_discounted_from_n,
                                     **getattr(proposal, "resolution", {}),
-                                    # study 29: the fixed exact random walk (Stage.exact_step_scale) only
+                                    # the fixed exact random walk (Stage.exact_step_scale) only
                                     **getattr(exact_proposal, "resolution", {})})
 
         # initial sample for the next stage (after a use_only_surrogate stage its surrogate
-        # observations are dropped so that the next stage re-evaluates it exactly, finding A11):
+        # observations are dropped so that the next stage re-evaluates it exactly):
         if not stage.is_excluded:
             initial_sample = alg.sample_carried_to_next_stage(alg_instance.current, stage)
-        # A30: the sample handed to the next stage was written by this stage's samples file iff
+        # the sample handed to the next stage was written by this stage's samples file iff
         # this stage wrote one (same rule as process_SAMPLER, including the is_excluded case)
         initial_sample_is_carried_over = stage.save_to_file
         # persist this stage's last sample so another run (local or MPI) can continue from it,
@@ -375,7 +374,7 @@ def run_local(conf: Configuration, prior: Distribution, likelihood: Distribution
     if evaluator_provider is not None:
         evaluator_provider.close()
 
-    # run manifest (WS4, library_notes/09_improvement_plan.md §0 principle 4): written after the
+    # run manifest: written after the
     # stage loop so stage.name (assigned above) is already correct; must never abort a run, so
     # any failure here is a printed warning, not an exception.
     try:
@@ -387,11 +386,11 @@ def run_local(conf: Configuration, prior: Distribution, likelihood: Distribution
             mpi_layout=None, use_surrogate_gradients_requested=conf.use_surrogate_gradients_requested)
         if problem is not None:
             manifest["problem"] = problem._manifest_entry()
-        if lineage is not None:  # continued runs only; a plain run's manifest is unchanged
+        if lineage is not None:  # continued runs only; a plain run writes no entry
             manifest["lineage"] = lineage
         if auto is not None:  # automatic runs only
             manifest["auto"] = auto
-        write_reference_covs(conf.output_dir, stages, manifest)  # generalized pCN matrices (2026-11-24)
+        write_reference_covs(conf.output_dir, stages, manifest)  # generalized pCN matrices
         write_run_manifest(conf.output_dir, manifest)
         stage_counters = [{"name": r.name, "counter_accepted": r.counter_accepted,
                            "counter_rejected": r.counter_rejected,

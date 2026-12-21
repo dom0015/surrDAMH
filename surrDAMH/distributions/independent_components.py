@@ -47,9 +47,8 @@ class PriorIndependentComponents(Distribution):
         list_of_components: one component per parameter, in parameter order.
     """
     # Maintainer note: logpdf/grad_logpdf are exactly the standard-normal log-density/gradient
-    # with no Jacobian term for transform -- a design decision, not an approximation: MCMC
-    # acceptance ratios are computed entirely in the internal space (pinned by
-    # tests/unit/test_distributions.py::TestPriorIndependentComponentsLogpdfDesign).
+    # with no Jacobian term for transform -- a design choice, not an approximation: MCMC
+    # acceptance ratios are computed entirely in the internal space.
 
     def __init__(self, list_of_components: list[UnivariateComponent]):
         self.list_of_components = list_of_components
@@ -83,8 +82,8 @@ class PriorIndependentComponents(Distribution):
         """
         Returns a random sample from N(zeros,ones).
 
-        ``generator`` (G4): draw from this ``np.random.Generator`` instead of the global,
-        unseeded NumPy RNG. ``None`` keeps the historical global-RNG behaviour bit-for-bit.
+        ``generator``: draw from this ``np.random.Generator`` instead of the global,
+        unseeded NumPy RNG.
         """
         if generator is not None:
             return generator.standard_normal(self.no_parameters)

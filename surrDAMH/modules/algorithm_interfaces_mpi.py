@@ -3,29 +3,17 @@
 """
 MPI-backed implementations of the backend-neutral algorithm interfaces.
 
-This module wraps the existing sampler-side MPI communication classes from
-``surrDAMH.modules.communication`` behind the newer interface layer defined in
-``surrDAMH.modules.algorithm_interfaces``.
+This module wraps the sampler-side MPI communication classes from
+``surrDAMH.modules.communication`` behind the interfaces defined in
+``surrDAMH.modules.algorithm_interfaces``, so that the algorithms contain no
+MPI-specific code.
 
-Purpose:
-- preserve current behaviour,
-- keep MPI-specific details out of future algorithm code,
-- provide a migration path without modifying the original MPI classes.
-
-These adapters are intentionally thin. They do not redesign the old MPI logic;
-they only expose it through clearer, backend-neutral roles.
+The adapters are thin: they only expose the MPI logic through backend-neutral roles.
 
 Implemented roles:
 - ``MpiObservationProvider`` / ``MpiSolverPoolObservationProvider``
 - ``MpiSnapshotSink``
 - ``MpiEvaluatorProvider``
-
-TODO:
-- Once algorithms are refactored to depend on the new interfaces, consider
-  moving MPI-specific lifecycle methods into a dedicated orchestration layer.
-- If collector-side abstractions are introduced later, create matching MPI
-  wrappers there as well.
-- Standardize shutdown semantics across local and MPI implementations.
 """
 
 from __future__ import annotations
@@ -53,16 +41,8 @@ class MpiObservationProvider(ObservationProvider):
     Adapter exposing an existing MPI-capable communicator as an
     ``ObservationProvider``.
 
-    This is the thinnest possible bridge around the existing sampler-side
-    ``Communicator`` / ``SolverMPI`` classes.
-
-    Notes:
-    - Behaviour is intentionally unchanged.
-    - Result format is whatever the wrapped communicator already returns.
-
-    TODO:
-    - Replace use of the old ``Communicator`` base class with a cleaner, shared
-      result object when the solver interface is modernized.
+    A thin bridge around the sampler-side ``Communicator`` / ``SolverMPI`` classes.
+    The result format is whatever the wrapped communicator returns.
     """
 
     def __init__(self, communicator: Communicator) -> None:
@@ -129,18 +109,13 @@ class MpiEvaluatorProvider(EvaluatorProvider):
     """
     Adapter exposing ``CommEvaluator_sampler`` as an ``EvaluatorProvider``.
 
-    This preserves the current algorithm-facing semantics:
+    Semantics:
     - explicit ``request_evaluator()``
     - non-blocking ``evaluator_is_available()`` polling
     - blocking ``get_evaluator()`` retrieval
 
     The wrapped MPI communicator already keeps track of ``evaluator``; this
-    adapter exposes the same state through a property to remain compatible with
-    the new interface.
-
-    TODO:
-    - Revisit whether future code should still require an explicit request step,
-      or whether a pull-based model would be simpler.
+    adapter exposes the same state through a property, as the interface requires.
     """
 
     def __init__(self, communicator: CommEvaluator_sampler) -> None:
@@ -194,7 +169,7 @@ class MpiEvaluatorProvider(EvaluatorProvider):
         return self.communicator.get_evaluator()
 
     def get_newest_evaluator(self) -> Evaluator:
-        """Blocking: the collector's current evaluator (2026-09-30, see ``CommEvaluator_sampler``)."""
+        """Blocking: the collector's current evaluator (see ``CommEvaluator_sampler``)."""
         return self.communicator.get_newest_evaluator()
 
     def get_evaluator_and_terminate(self) -> Evaluator | None:

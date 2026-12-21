@@ -1,11 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Restarting a surrogate model from a previous run (WS5, ``library_notes/09_improvement_plan.md``).
-
-One class, :class:`SurrogateRestart`, replaces the two ``modules.tools`` helpers
-(``surrogate_restart_state_has_snapshots`` / ``load_surrogate_restart_state_if_available``)
-that every experiment script used to re-implement or re-wire by hand.
+Restarting a surrogate model from a previous run with :class:`SurrogateRestart`.
 
 Difference to ``surrDAMH.surrogates.reuse.SurrogateReused``: that function *constructs* an
 updater from a checkpoint (its hyper-parameters come out of the checkpoint), while this one

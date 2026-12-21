@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-Created on Wed Oct 23 15:35:47 2019
-
-@author: simona
-"""
-
 from typing import Any, List, cast
 
 import numpy as np
@@ -40,11 +34,10 @@ def run_SAMPLER(conf: Configuration, prior: Distribution, likelihood: Distributi
 
     ``initial_carry_over`` (merged ``Proposal.carry_over()`` of earlier runs of a lineage) seeds
     the hand-over dict every stage's proposal builder consumes, and
-    ``initial_sample_is_carried_over`` is the A30 flag for the FIRST stage (the initial state
-    was already written by the previous run). Both are set by ``SamplingRun.continue_sampling``
-    only; the defaults reproduce a plain run exactly. ``conf.stage_index_offset`` /
-    ``conf.no_stages_lineage`` shift the stage names and seeds of a continued run
-    (``modules/seeds.py``).
+    ``initial_sample_is_carried_over`` tells the FIRST stage that its initial state was already
+    written by the previous run. Both are set by ``SamplingRun.continue_sampling`` only; the
+    defaults describe a plain run. ``conf.stage_index_offset`` / ``conf.no_stages_lineage`` shift
+    the stage names and seeds of a continued run (``modules/seeds.py``).
     """
     comm_world = MPI.COMM_WORLD
     rank_world = comm_world.Get_rank()
@@ -95,14 +88,14 @@ def run_SAMPLER(conf: Configuration, prior: Distribution, likelihood: Distributi
         initial_sample = alg.Sample(parameters=rvs_with_generator(prior, initial_sample_generator))
     print(f"Sampler at rank {rank_world} started with {describe_initial_sample_type(conf)} initial sample"
           + (f": {initial_sample.parameters}" if conf.debug else ""), flush=True)
-    # bounded prior (S0): the chain must start inside the box (RuntimeError -> job-wide abort)
+    # bounded prior: the chain must start inside the box (RuntimeError -> job-wide abort)
     alg.check_initial_sample_in_box(prior, initial_sample.parameters, f"chain {rank_world} (sampler rank {rank_world})")
 
     # Merged carry-over of every adaptive stage so far, keyed by Stage field name
     # ("scale", "beta", "step_size" -- the spec step fields); consumed by build_proposal
-    # for every stage field left None (2026-09-20).
+    # for every stage field left None.
     carried: dict = dict(initial_carry_over) if initial_carry_over else {}
-    # A30: True once a previous stage has written this chain's current state to its samples
+    # True once a previous stage has written this chain's current state to its samples
     # file, so the next stage must not count that state again in its first row (for the first
     # stage of a continued run: the previous run's last stage wrote it).
     initial_sample_is_carried_over = bool(initial_sample_is_carried_over)
@@ -110,7 +103,7 @@ def run_SAMPLER(conf: Configuration, prior: Distribution, likelihood: Distributi
         for key, value in sorted(initial_carry_over.items()):
             print('Sampler at rank', rank_world, 'carry-over from the previous run', key + ':',
                   np.asarray(value, dtype=float).ravel().tolist(), flush=True)
-    # C1 (2026-10-11): the chain's ONE persistent posterior-statistics object -- updated by every
+    # The chain's ONE persistent posterior-statistics object -- updated by every
     # stage, pooled over the samplers at every stage end, carried to the next stage and run
     posterior_statistics = initial_posterior_statistics(carried, conf.no_parameters)
     # what each stage resolved at run time (Hamiltonian mass source, integration time, dual
@@ -121,7 +114,7 @@ def run_SAMPLER(conf: Configuration, prior: Distribution, likelihood: Distributi
     first_stage_needs_surrogate = (first_stage.algorithm == "DAMH"
                                    or first_stage.proposal_needs_gradients())
     if conf.use_collector:
-        # start-up handshake (WS8, finding 2.2), counterpart of the send in process_COLLECTOR:
+        # start-up handshake, counterpart of the send in process_COLLECTOR:
         # every sampler consumes exactly one message here, whether or not it needs a surrogate.
         assert conf.rank_collector is not None
         collector_can_provide_evaluator = recv_initial_surrogate_availability(conf.rank_collector)
@@ -145,8 +138,8 @@ def run_SAMPLER(conf: Configuration, prior: Distribution, likelihood: Distributi
         posterior_statistics.begin_stage()
         my_Prop = build_proposal(stage=stage, conf=conf, prior=prior, seed=seed0+1,
                                  carried=carried, stage_index=i_global, statistics=posterior_statistics)
-        # S2: the exact step's own random walk (seed0 + 5), only when the stage uses it; or its prior
-        # proposal (Stage.exact_step_proposal="prior", 2026-10-23) on the same stream
+        # the exact step's own random walk (seed0 + 5), only when the stage uses it; or its prior
+        # proposal (Stage.exact_step_proposal="prior") on the same stream
         exact_proposal = None
         if stage.algorithm == "DAMH" and stage.exact_step_probability > 0.0:
             exact_proposal = build_exact_step_proposal(conf=conf, prior=prior, seed=seed0 + EXACT_PROPOSAL_SEED_OFFSET,
@@ -171,7 +164,7 @@ def run_SAMPLER(conf: Configuration, prior: Distribution, likelihood: Distributi
             # a gradient-needing proposal (Hamiltonian family, or a block proposal containing
             # one) is driven by the surrogate's gradients, so it needs the evaluator even in an
             # MH stage; with Stage.surrogate_model_updates=True the stage keeps re-polling it
-            # for a newer one (WS7)
+            # for a newer one
             assert commEvaluator is not None
             commEvaluator_stage = commEvaluator
         if stage.use_only_surrogate:
@@ -201,27 +194,25 @@ def run_SAMPLER(conf: Configuration, prior: Distribution, likelihood: Distributi
                                  exact_step_seed=seed0 + EXACT_STEP_SEED_OFFSET,
                                  exact_proposal=exact_proposal,
                                  posterior_statistics=posterior_statistics,
-                                 # 2026-10-23: coins of Stage.installation=RandomisedInstallation
+                                 # coins of Stage.installation=RandomisedInstallation
                                  installation_seed=seed0 + INSTALLATION_SEED_OFFSET)
         alg_instance.run()
 
-        # C1: pool the posterior statistics of all chains at EVERY stage end (one Allgather of a
+        # Pool the posterior statistics of all chains at EVERY stage end (one Allgather of a
         # fixed-length vector, 1 + d + d^2, on every sampler rank: this stage's INCREMENT) and
         # install start (+) increment_1 (+) ... (+) increment_R in place, before the adaptive
-        # hand-over below reads them (fixed 2026-10-11: pooling the full objects counted the
-        # shared start R times)
+        # hand-over below reads them (pooling the full objects would count the shared start R times)
         buf = np.ascontiguousarray(posterior_statistics.stage_increment_vector(), dtype=np.float64)
         all_statistics = np.empty((conf.no_samplers, buf.size), dtype=np.float64)
         comm_sampler.Allgather(buf, all_statistics)
         posterior_statistics.finish_stage(all_statistics)
 
-        # cross-rank hand-over of the adapted proposal (2026-09-20, `16` §5 item 2): the chains
-        # exchange the SUFFICIENT STATISTICS of their adaptation (``adapted_state()``: a fixed-
-        # length float64 vector, so the buffer shape can never disagree between ranks) and every
-        # rank combines the same pooled state, instead of averaging per-rank covariances -- which
-        # is what Craiu et al. (2009) / Solonen et al. (2012) recommend and what removes the
-        # 6-17x rank disagreement measured in `15` §2.4. The resulting carry-over is identical on
-        # every rank, so the next stage starts from the same proposal everywhere.
+        # cross-rank hand-over of the adapted proposal: the chains exchange the SUFFICIENT
+        # STATISTICS of their adaptation (``adapted_state()``: a fixed-length float64 vector, so
+        # the buffer shape can never disagree between ranks) and every rank combines the same
+        # pooled state, instead of averaging per-rank covariances (Craiu et al. 2009; Solonen et
+        # al. 2012). The resulting carry-over is identical on every rank, so the next stage
+        # starts from the same proposal everywhere.
         stage_carry_over: dict = {}
         summary: dict = {}
         if stage.adaptive:
@@ -231,10 +222,10 @@ def run_SAMPLER(conf: Configuration, prior: Distribution, likelihood: Distributi
             my_Prop.set_pooled_state(all_states)
             stage_carry_over = my_Prop.carry_over()
             summary = my_Prop.adapted_summary()
-        # C1b: after a burn-in stage, the pooled statistics keep only max(100, 10 d) states' weight
+        # After a burn-in stage, the pooled statistics keep only max(100, 10 d) states' weight
         # (mean and covariance unchanged); identical on every rank (they all pooled the same rows)
         statistics_discounted_from_n = discount_burn_in_statistics(stage, posterior_statistics, summary)
-        # C1: every stage hands on the pooled posterior statistics (carried dict + carry_over file)
+        # Every stage hands on the pooled posterior statistics (carried dict + carry_over file)
         record_posterior_statistics(stage_carry_over, summary, posterior_statistics)
         if conf.debug:
             for key, value in sorted(stage_carry_over.items()):
@@ -243,7 +234,7 @@ def run_SAMPLER(conf: Configuration, prior: Distribution, likelihood: Distributi
                       np.asarray(value, dtype=float).ravel().tolist(), flush=True)
         carried.update(stage_carry_over)
         # persisted once, by sampler rank 0 -- every rank pooled to the identical state
-        # (2026-09-21), so a per-rank file would only duplicate it; written for every stage (C1)
+        # so a per-rank file would only duplicate it; written for every stage
         if comm_sampler.Get_rank() == 0:
             save_carry_over(conf, alg_instance.stage.name, stage_carry_over, summary)
         proposal_resolution.append({"name": alg_instance.stage.name,
@@ -251,16 +242,16 @@ def run_SAMPLER(conf: Configuration, prior: Distribution, likelihood: Distributi
                                     "posterior_statistics_n_end": int(posterior_statistics.n),
                                     "posterior_statistics_discounted_from_n": statistics_discounted_from_n,
                                     **getattr(my_Prop, "resolution", {}),
-                                    # study 29: the fixed exact random walk (Stage.exact_step_scale) only
+                                    # the fixed exact random walk (Stage.exact_step_scale) only
                                     **getattr(exact_proposal, "resolution", {})})
 
         # set initial sample for next stage (after a use_only_surrogate stage its surrogate
-        # observations are dropped so that the next stage re-evaluates it exactly, finding A11):
+        # observations are dropped so that the next stage re-evaluates it exactly):
         if not stage.is_excluded:
             initial_sample = alg.sample_carried_to_next_stage(alg_instance.current, stage)
-        # A30: whichever sample the next stage starts from -- this stage's final state, or (with
+        # whichever sample the next stage starts from -- this stage's final state, or (with
         # is_excluded) the state this stage started from -- was written by this stage's samples
-        # file iff it wrote one at all; runner_local sets the same flag the same way.
+        # file iff it wrote one at all; the local runner sets the same flag the same way.
         initial_sample_is_carried_over = stage.save_to_file
         # persist this stage's last sample so another experiment can continue from it
         save_last_sample(conf, stage.name, rank_world, alg_instance.current.parameters)

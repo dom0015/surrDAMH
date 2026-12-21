@@ -5,17 +5,16 @@ Matplotlib figures for one sampling run: chain traces, 1D/2D parameter histogram
 observation histograms, surrogate-quality diagnostics, autocorrelation, acceptance rates,
 correlation heatmap, best-fit trajectories and derived-field maps.
 
-Split out of the former single-file ``surrDAMH/post_processing.py`` (WS9b).
-``SamplesPlots(SamplesStatistics)`` is the second link of the mixin chain combined into
+``SamplesPlots(SamplesStatistics)`` is the second link of the chain combined into
 :class:`surrDAMH.post_processing.Samples` in ``loading.py``
 (``SamplesStatistics`` -> ``SamplesPlots`` -> ``SamplesReports`` -> ``Samples``), so it
 can use the statistics layer's methods (``_collect_samples_matrix``, ``Autocorrelation``,
 ...) and the base attributes/resolvers (``_get_stage_names``, ``_raw_data_available``,
-...) through ordinary inheritance.
+...) through inheritance.
 
 Figure ownership: every method here that RETURNS a figure hands it to the caller, who
 must close it; on the exception path the method closes the figure itself, so a failing
-plot can no longer leak one (finding P8).
+plot does not leak one.
 """
 
 from __future__ import annotations
@@ -135,7 +134,7 @@ class SamplesPlots(SamplesStatistics):
                 axis.set_title(label, x=1.05, multialignment='center')
                 axis.grid(True)
         except BaseException:
-            plt.close(fig)  # P8: a failed plot must not leak its figure
+            plt.close(fig)  # a failed plot must not leak its figure
             raise
         return fig, axes
 
@@ -281,7 +280,7 @@ class SamplesPlots(SamplesStatistics):
                             label += "\n(ln)"
                         axis.set_title(label, x=1.05, rotation=45, multialignment='center')
         except BaseException:
-            plt.close(fig)  # P8: a failed plot must not leak its figure
+            plt.close(fig)  # a failed plot must not leak its figure
             raise
         return fig, axes
 
@@ -345,7 +344,7 @@ class SamplesPlots(SamplesStatistics):
             for axis in axes[no_parameters_to_disp:]:
                 axis.axis("off")
         except BaseException:
-            plt.close(fig)  # P8: a failed plot must not leak its figure
+            plt.close(fig)  # a failed plot must not leak its figure
             raise
 
         return fig, axes
@@ -408,7 +407,7 @@ class SamplesPlots(SamplesStatistics):
                     continue
                 path_samples = os.path.join(dirname, files[i])
                 df_samples = pd.read_csv(path_samples)
-                # S2 (2026-10-09): an audited pre-rejected proposal was evaluated but is neither a chain
+                # An audited pre-rejected proposal was evaluated but is neither a chain
                 # state nor an extra proposal (its pre-rejected row is already there); drop its row
                 # before the row positions below are turned into multiplicities
                 df_samples = df_samples[df_samples["state_type"] != "audited"].reset_index(drop=True)
@@ -443,8 +442,6 @@ class SamplesPlots(SamplesStatistics):
         fig = plt.figure()
         try:
             n_samples = G_all.shape[0]
-            # (the block below used to be present twice, verbatim; the second copy only
-            #  recomputed the same values and was removed in WS9b)
             if bins is None:
                 nbins = (5 * 1.2 * np.sqrt(n_samples)).astype(int)
                 bins = [len_grid, nbins]
@@ -469,14 +466,14 @@ class SamplesPlots(SamplesStatistics):
             plt.grid()
 
             if observations is not None:
-                observations = np.asarray(observations, dtype=float).reshape(-1)  # a plain number for one observation (2026-10-14)
+                observations = np.asarray(observations, dtype=float).reshape(-1)  # a plain number for one observation
                 if len_grid == 1:
                     plt.plot(observations[chosen_observations], 0, 'ro', linestyle='None', markersize=6, label="observation")
                 else:
                     plt.plot(grid, observations[chosen_observations], 'r--', linewidth=1, marker='o', markersize=4, label="observations")
                 plt.legend()
         except BaseException:
-            plt.close(fig)  # P8: a failed plot must not leak its figure
+            plt.close(fig)  # a failed plot must not leak its figure
             raise
         return fig
 
@@ -587,7 +584,7 @@ class SamplesPlots(SamplesStatistics):
             axes[0].set_title(title, fontsize=14, fontweight="bold")
             axes[1].set_xlabel(x_label, fontsize=12)
         except BaseException:
-            plt.close(fig)  # P8: a failed plot must not leak its figure
+            plt.close(fig)  # a failed plot must not leak its figure
             raise
 
         return fig, axes
@@ -652,7 +649,7 @@ class SamplesPlots(SamplesStatistics):
                 axis.set_ylabel("ACF")
                 axis.grid(True, alpha=0.3)
         except BaseException:
-            plt.close(fig)  # P8: a failed plot must not leak its figure
+            plt.close(fig)  # a failed plot must not leak its figure
             raise
 
         return fig, axes
@@ -662,7 +659,7 @@ class SamplesPlots(SamplesStatistics):
         Plot acceptance rates per stage.
 
         The counters come from ``summary``, i.e. they are whole-stage totals over ALL
-        chains; this plot therefore takes no ``chains_to_disp`` (WS9b, finding P5: a
+        chains; this plot therefore takes no ``chains_to_disp`` (a
         parameter that could not be honoured is not offered).
 
         Args:
@@ -703,7 +700,7 @@ class SamplesPlots(SamplesStatistics):
             ax.grid(True, alpha=0.3, axis='y')
             fig.tight_layout()  # keeps the rotated stage names inside the figure
         except BaseException:
-            plt.close(fig)  # P8: a failed plot must not leak its figure
+            plt.close(fig)  # a failed plot must not leak its figure
             raise
 
         return fig
@@ -715,7 +712,7 @@ class SamplesPlots(SamplesStatistics):
                         target_rate: float | None = None):
         """
         Per-period trace of an adaptive proposal: the acceptance probability it was fed and
-        every adapted parameter it logged, one line per chain (2026-09-21).
+        every adapted parameter it logged, one line per chain.
 
         Reads ``self.adaptive_stats[stage]`` (``adaptive_stats/<stage>/rank%04d.csv``, one row
         per completed adaptation period, see ``docs/outputs.md``). The first panel is
@@ -787,7 +784,7 @@ class SamplesPlots(SamplesStatistics):
             axes[-1].set_xlabel(f"{counter} (adaptation counter)" if counter else "adaptation period")
             fig.tight_layout()
         except BaseException:
-            plt.close(fig)  # P8: a failed plot must not leak its figure
+            plt.close(fig)  # a failed plot must not leak its figure
             raise
         return fig, axes
 
@@ -842,7 +839,7 @@ class SamplesPlots(SamplesStatistics):
 
             fig.tight_layout()
         except BaseException:
-            plt.close(fig)  # P8: a failed plot must not leak its figure
+            plt.close(fig)  # a failed plot must not leak its figure
             raise
         return fig, ax, corr
 
@@ -924,7 +921,7 @@ class SamplesPlots(SamplesStatistics):
                 fig.suptitle("Best-fit observation trajectories", fontsize=14, fontweight="bold")
                 fig.tight_layout()
             except BaseException:
-                plt.close(fig)  # P8: a failed plot must not leak its figure
+                plt.close(fig)  # a failed plot must not leak its figure
                 raise
             return fig, axes
 
@@ -956,7 +953,7 @@ class SamplesPlots(SamplesStatistics):
             axis.legend(loc="best", fontsize=8)
             fig.tight_layout()
         except BaseException:
-            plt.close(fig)  # P8: a failed plot must not leak its figure
+            plt.close(fig)  # a failed plot must not leak its figure
             raise
         return fig, axis
 
@@ -1017,7 +1014,7 @@ class SamplesPlots(SamplesStatistics):
                 axis.set_title(title)
             fig.tight_layout()
         except BaseException:
-            plt.close(fig)  # P8: a failed plot must not leak its figure
+            plt.close(fig)  # a failed plot must not leak its figure
             raise
         return fig, axes
 

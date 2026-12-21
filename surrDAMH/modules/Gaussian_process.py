@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-Created on Fri Aug  6 14:07:23 2021
-
-@author: domesova
-"""
-
 import numpy as np
 import numpy.typing as npt
 import scipy.linalg

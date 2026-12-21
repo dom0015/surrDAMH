@@ -25,7 +25,7 @@ Where to look for what:
 - ``surrDAMH.proposals``          -- proposal settings of a stage: ``RandomWalk``, ``PCN``,
   ``Hamiltonian``, ``Block``, ``Mixture``
 - ``surrDAMH.installation``       -- how a stage installs retrained surrogates (``Stage.installation``):
-  ``RandomisedInstallation``, ``AveragedInstallation`` (2026-10-23, paper §6.5)
+  ``RandomisedInstallation``, ``AveragedInstallation`` (experimental)
 - ``surrDAMH.Solver``             -- base class for your forward model;
   ``surrDAMH.SolverSpec`` describes one that must be built in another process
 - ``surrDAMH.surrogates``         -- surrogate updaters (``PolynomialSklearnUpdater``,

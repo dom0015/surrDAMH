@@ -2,13 +2,13 @@
 # -*- coding: utf-8 -*-
 """
 Hand-over of surrogate evaluators from the collector to the chains through files
-(``Configuration.evaluator_transfer="file"``, 2026-11-18, library_notes/42 Section 3).
+(``Configuration.evaluator_transfer="file"``).
 
 With ``evaluator_transfer="mpi"`` the collector answers a chain's request (``TAG_UPDATE``) with the
 pickled evaluator as the ``TAG_EVALUATOR_OBJECT`` message itself. MPICH moves a large message
 between processes in 16 KB cells, about one per MPI call of the receiver, and a chain with an
-in-process solver makes about one MPI call per outer iteration, so a 0.78 MB network took ~150
-iterations to arrive (12 chains). In file mode the collector writes every version once to a file and
+in-process solver makes about one MPI call per outer iteration, so a large evaluator (e.g. a
+network) takes many iterations to arrive. In file mode the collector writes every version once to a file and
 answers with an :class:`EvaluatorToken` on the SAME message: number, order and tags of the MPI
 messages are unchanged, and a small message arrives at the chain's next poll.
 
@@ -43,7 +43,7 @@ FILE_WAIT_POLL_SECONDS: float = 0.01
 #: ``evaluator_transfer_dir=None``: version files go to ``<output_dir>/<DEFAULT_SUBDIRECTORY>``.
 DEFAULT_SUBDIRECTORY = os.path.join("sampling_output", "surrogate_versions")
 
-#: 2026-11-18: backup of the newest evaluator (note 42, decision D3), always under ``output_dir``.
+#: Backup of the newest evaluator, always under ``output_dir``.
 BACKUP_FILE_NAME = os.path.join("sampling_output", "surrogate_evaluator.pkl")
 
 
@@ -67,7 +67,7 @@ class FilePublisher:
     when ``remove_base_if_empty`` is set and nothing else is in it); it is also registered with
     ``atexit`` so that an exception on the collector does not leave files behind.
 
-    With ``backup_path`` the newest evaluator is also kept there (2026-11-18, note 42 decision D3):
+    With ``backup_path`` the newest evaluator is also kept there:
     every new version file is written to it as well, atomically, and :meth:`close` adds the
     collector's final evaluator if no chain ever received it. The publisher never deletes it.
     """

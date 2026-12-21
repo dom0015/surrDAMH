@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Deterministic torch intra-op CPU thread count (``Configuration.torch_threads``, author
-decision 2026-09-18; see ``library_notes/10_manual_review_notes.md`` §7b "Torch threads").
+Deterministic torch intra-op CPU thread count (``Configuration.torch_threads``).
 
-Background: measured under this container's MPICH ``mpiexec``, every rank already starts
-with ``torch.get_num_threads() == 1`` -- but that is a launcher artefact (OpenMP/MKL max
-threads throttled to 1 by the launch environment), not something the library itself sets.
+Background: under some launchers every rank starts with ``torch.get_num_threads() == 1``,
+but that is an artefact of the launch environment (OpenMP/MKL threads throttled to 1).
 Under a different launcher (Slurm ``srun``, OpenMPI, a bare ``python`` process) torch
 defaults to *all* visible cores per process, which oversubscribes the node as soon as more
 than one rank evaluates/trains the NN surrogate concurrently. This module makes the thread

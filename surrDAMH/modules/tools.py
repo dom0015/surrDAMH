@@ -63,8 +63,8 @@ def evaluate_on_a_grid(Solver, par0_grid, par1_grid, filename):
 
 def generate_surrogate_test_data(prior_distribution, solver, n_test: int, seed: int,
                                  transform_before_surrogate: bool, conf: surrDAMH.Configuration) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Superseded by ``surrDAMH.modules.test_data.TestData.generate`` (WS5); no caller left in the tree."""
-    rng = np.random.default_rng(seed)  # WS4, 2026-09-18: owned generator instead of global save/restore
+    """Not used by the library; ``surrDAMH.modules.test_data.TestData.generate`` does this."""
+    rng = np.random.default_rng(seed)  # owned generator, no global state
     test_parameters = np.vstack([prior_distribution.rvs(generator=rng) for _ in range(n_test)])
 
     if transform_before_surrogate:
@@ -83,14 +83,14 @@ def generate_surrogate_test_data(prior_distribution, solver, n_test: int, seed: 
 
 def compute_test_log_posterior(prior_distribution, likelihood_distribution,
                                internal_parameters: np.ndarray, observations: np.ndarray):
-    """Superseded by ``TestData.compute_log_posterior_and_weights`` (WS5); no caller left in the tree."""
+    """Not used by the library; ``TestData.compute_log_posterior_and_weights`` does this."""
     log_posterior = np.zeros((internal_parameters.shape[0], 1), dtype=float)
     for i, (parameters, obs) in enumerate(zip(internal_parameters, observations)):
         log_posterior[i, 0] = prior_distribution.logpdf(parameters) + likelihood_distribution.logpdf(obs)
     return log_posterior
 
 def normalized_weights_from_log_posterior(log_posterior: np.ndarray):
-    """Superseded by ``TestData.compute_log_posterior_and_weights`` (WS5); no caller left in the tree."""
+    """Not used by the library; ``TestData.compute_log_posterior_and_weights`` does this."""
     shifted = log_posterior - np.max(log_posterior)
     weights = np.exp(shifted)
     weight_sum = np.sum(weights)
@@ -107,7 +107,7 @@ def surrogate_restart_state_has_snapshots(
         surrogate_training_data_path: str,
         rank_world: int,
         ) -> bool:
-    """Superseded by ``surrDAMH.modules.surrogate_restart.SurrogateRestart`` (WS5); no caller left in the tree."""
+    """Not used by the library; ``surrDAMH.modules.surrogate_restart.SurrogateRestart`` does this."""
     if not (load_surrogate_state or load_surrogate_data_only):
         return False
     if load_surrogate_state:
@@ -150,7 +150,7 @@ def load_surrogate_restart_state_if_available(
         surrogate_checkpoint_path: str,
         surrogate_training_data_path: str,
         ) -> list[np.ndarray] | None:
-    """Superseded by ``surrDAMH.modules.surrogate_restart.SurrogateRestart`` (WS5); no caller left in the tree."""
+    """Not used by the library; ``surrDAMH.modules.surrogate_restart.SurrogateRestart`` does this."""
     assert updater is not None
     if not use_surrogate_restart or rank_world != conf.rank_collector:
         return None

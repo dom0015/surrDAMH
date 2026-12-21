@@ -28,11 +28,10 @@ class SurrogateAsSolver(Solver):
         Returns observations of shape ``(no_observations,)``, i.e. the ``Solver`` contract.
 
         The evaluator is called on a ``(1, no_parameters)`` batch and returns
-        ``(1, no_observations)`` for every evaluator (WS6 contract, see ``Evaluator``), so
-        the ``reshape(-1)`` below is an exact, information-preserving conversion to the
-        ``Solver`` shape (before WS6 it also had to absorb the torch evaluators' flattened
-        output, finding 3.5). Without it, a ``(1, no_observations)`` array reaches
-        ``Normal.logpdf`` and breaks for ``no_observations > 1`` (finding A20).
+        ``(1, no_observations)`` for every evaluator (see ``Evaluator``), so
+        the ``reshape(-1)`` below is an exact conversion to the ``Solver`` shape. Without it,
+        a ``(1, no_observations)`` array reaches ``Normal.logpdf`` and breaks for
+        ``no_observations > 1``.
         """
         result = self.call_method(np.atleast_2d(self.parameters))
         return np.asarray(result).reshape(-1)
@@ -43,8 +42,7 @@ class Evaluator:
     Parent class for surrogate evaluators, produced by ``Updater.get_evaluator()`` and
     picklable so they can be shipped from the collector to sampler ranks over MPI.
 
-    Contract (WS6, ``library_notes/12_evaluator_contract_spec.md`` §2 — now implemented by
-    every evaluator shipped here):
+    Contract (implemented by every evaluator shipped here):
 
     - ``__call__(X: (n, no_parameters)) -> (n, no_observations)``, **always 2-D, also for
       ``n == 1``**. There is no single-point convenience overload: callers pass
@@ -58,15 +56,15 @@ class Evaluator:
     Evaluators that cannot differentiate keep raising ``NotImplementedError`` from
     ``jacobian``/``vjp``; ``set_use_gradients`` silently no-ops for them.
 
-    ``error_model`` (S1, 2026-10-09): the ``surrDAMH.modules.error_model.ErrorModel`` of this
+    ``error_model`` (experimental): the ``surrDAMH.modules.error_model.ErrorModel`` of this
     evaluator's residuals, set by the collector / local surrogate manager after every retraining
     (``None``: not estimated). Shipped with the pickled evaluator; used by stages with
     ``Stage.surrogate_error_model=True``.
     """
 
-    #: S1: residual statistics attached after (re)training; ``None`` when unavailable
+    #: Residual statistics attached after (re)training; ``None`` when unavailable
     error_model = None
-    #: 2026-10-23 (paper experiments, tooling T1): the publisher's version number of this
+    #: The publisher's version number of this
     #: evaluator -- the collector's ``surrogate_update_index`` (1 = the first published one) or the
     #: local surrogate manager's count; ``None`` for an evaluator nobody published (e.g. a fixed
     #: user-given one). Shipped with the pickled evaluator; written as ``collector_version`` to the
@@ -117,13 +115,12 @@ class Evaluator:
                         vector_function: Callable[[npt.NDArray], npt.NDArray]) -> npt.NDArray:
         """
         Returns ``J(x)^T @ vector_function(y)`` for one sample, ``y`` being this evaluator's output at
-        ``x`` (2026-11-27, note 46). ``AlgorithmBase._compute_surrogate_log_likelihood_gradient`` calls
+        ``x``. ``AlgorithmBase._compute_surrogate_log_likelihood_gradient`` calls
         it with ``vector_function(y) = -likelihood_surrogate.grad_logpdf(y)`` once per leapfrog step.
         ``y`` serves ONLY to form the vector and is not returned: the surrogate values stored on chain
         states always come from ``__call__``.
 
-        Base class: exactly the computation that function did before 2026-11-27, so an evaluator that
-        implements only ``jacobian`` (or ``vjp``) gives bit-identical gradients: ``y = self(x[None])[0]``,
+        Base class: an evaluator that implements only ``jacobian`` (or ``vjp``) works: ``y = self(x[None])[0]``,
         then ``vjp(x, vector_function(y))``; if ``vjp`` raises ``NotImplementedError``, ``jacobian(x)``
         with the vector formed from the jacobian's own evaluation. ``PyTorchNNEvaluator`` overrides it
         with one recorded forward pass.
@@ -151,7 +148,7 @@ class Evaluator:
 
     def averageable_state(self) -> dict[str, npt.NDArray] | None:
         """
-        The evaluator's parameters as float arrays that may be averaged entrywise (S3, 2026-10-09).
+        The evaluator's parameters as float arrays that may be averaged entrywise (experimental).
 
         Used by ``Stage.polyak_averaging``: a sampler averages the states of the evaluators it
         receives within a stage and installs ``with_averageable_state(average)``. The dict maps
@@ -159,7 +156,7 @@ class Evaluator:
         architecture must return the same keys and shapes. ``None`` means "not averageable": the
         evaluator is then installed unchanged.
 
-        Base class: the attached ``error_model`` (S1) as ``ErrorModel.as_state()`` (keys
+        Base class: the attached ``error_model`` as ``ErrorModel.as_state()`` (keys
         ``error_model.bias`` / ``error_model.cov``), or ``None`` without one. A subclass that
         averages its own parameters adds them to this dict (``PyTorchNNEvaluator``).
         """
@@ -171,11 +168,11 @@ class Evaluator:
     def with_averageable_state(self, state: dict[str, npt.NDArray]) -> "Evaluator":
         """
         A NEW evaluator equal to this one except that its parameters are ``state`` (same keys and
-        shapes as ``averageable_state()``); ``self`` is not modified (S3, 2026-10-09). Required
+        shapes as ``averageable_state()``); ``self`` is not modified (experimental). Required
         only by evaluators whose ``averageable_state()`` is not ``None``.
 
         Base class: a shallow copy whose ``error_model`` is built from the error-model entries of
-        ``state`` (S1); any other entry raises ``NotImplementedError``, as does a ``state`` without
+        ``state``; any other entry raises ``NotImplementedError``, as does a ``state`` without
         error-model entries.
         """
         from surrDAMH.modules.error_model import ErrorModel, split_error_model_state
@@ -199,8 +196,8 @@ class Updater:
     ``train``/``get_evaluator`` (governed by ``Configuration.min_snapshots_initial``/
     ``min_snapshots_to_update``); the updater itself is passive.
 
-    Snapshot weighting (WS6 decision 3)
-    -----------------------------------
+    Snapshot weighting
+    ------------------
     Every snapshot arrives with a ``multiplicity``: ``1 + rejections`` for a chain state
     that was just left, and ``0`` for a rejected proposal (``algorithms.py``). The
     ``weighting`` constructor option decides what the fit does with it:
@@ -214,9 +211,6 @@ class Updater:
 
     The policy is implemented once here (``_rows_to_use`` / ``_training_weights``); a
     concrete updater only has to apply the mask and pass the weights on to its fit.
-
-    Which methods each concrete updater implements, including persistence, is tabulated in
-    ``library_notes/12_evaluator_contract_spec.md`` §1.
     """
 
     #: Whether this updater's fit can honour per-row weights. ``False`` means
@@ -305,7 +299,7 @@ class Updater:
         Would another ``train()`` + ``get_evaluator()`` produce a different surrogate?
 
         Consulted by the collector (and ``run_local``'s surrogate manager) before every
-        retraining, in addition to ``Configuration.min_snapshots_to_update`` (2026-09-23). The
+        retraining, in addition to ``Configuration.min_snapshots_to_update``. The
         default answers ``new_snapshots > 0``: an interpolant or a least-squares fit on the same
         data is the same model, so refitting it (and shipping it to the samplers) is wasted.
         An updater that keeps improving with more optimizer steps on unchanged data -- the
@@ -319,7 +313,7 @@ class Updater:
         Trains the surrogate model, e.g. neural network.
         Called periodically by collector, regardless of whether new data have been added.
         Several updaters instead (re)train inside ``get_evaluator()`` and leave this a
-        no-op — see the "train() semantics" row of the spec referenced in the class docstring.
+        no-op.
         """
 
     def get_evaluator(self) -> Evaluator:
@@ -383,7 +377,7 @@ class Updater:
 
 
 def validate_weighting(weighting: str) -> str:
-    """Validates the ``weighting`` option of an ``Updater`` (WS6 decision 3)."""
+    """Validates the ``weighting`` option of an ``Updater``."""
     if weighting not in WEIGHTING_POLICIES:
         raise ValueError(f"weighting must be one of {WEIGHTING_POLICIES}, got {weighting!r}")
     return weighting
@@ -392,7 +386,7 @@ def validate_weighting(weighting: str) -> str:
 def likelihood_output_statistics(likelihood, no_observations: int) -> tuple[npt.NDArray, npt.NDArray] | None:
     """
     Per-observation ``(mean, scale)`` derived from the likelihood, or ``None`` if it cannot
-    provide them (WS6 decision: ``output_normalization="likelihood"``).
+    provide them (``output_normalization="likelihood"``).
 
     ``mean`` is the observed data (``likelihood.mean``) and ``scale`` the per-observation
     noise standard deviation: ``likelihood.sd`` broadcast to ``no_observations`` for an

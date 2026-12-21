@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Installation rules for the surrogate versions a chain receives during a stage
-(2026-10-23, paper §6.5; ``pdf_reports/adaptive_nn_ergodicity_paper/main.tex`` def:randomised and def:averaged).
+Installation rules for the surrogate versions a chain receives during a stage (experimental).
 
 A DAMH stage with ``surrogate_model_updates=True`` (DAMH-SMU) keeps receiving retrained
 surrogates from the collector. Without a rule (``Stage.installation=None``, the default) every
-received version is installed at the next poll, once per sub-chain -- the historical behaviour.
-The two rules below make the installed surrogate satisfy diminishing adaptation::
+received version is installed at the next poll, once per sub-chain. The two rules below
+control when and what is installed::
 
     from surrDAMH.installation import RandomisedInstallation, AveragedInstallation
     Stage(algorithm="DAMH", installation=RandomisedInstallation(n_lambda=50, a_lambda=0.5), ...)
@@ -17,14 +16,13 @@ The two rules below make the installed surrogate satisfy diminishing adaptation:
 * ``RandomisedInstallation``: before outer iteration ``n + 1`` the chain draws ``U_n`` from its
   own installation stream and installs the NEWEST version it has received, together with the
   current values of its adaptive sub-chain parameters, iff ``U_n < lambda_n`` (and a version is
-  pending); skipped versions are dropped. Nothing is assumed about the surrogate or the sub-chain.
+  pending); skipped versions are dropped.
 * ``AveragedInstallation``: every received version (projected componentwise onto
   ``[-weight_box, weight_box]`` when ``weight_box`` is set) is averaged into the running average
   with gain ``zeta_j`` and the average is installed at the next poll. Needs fixed sub-chain
   parameters and an averageable evaluator (the neural network). ``AveragedInstallation(j0=1,
-  a_zeta=1.0)`` installs the running mean of the RECEIVED versions; the legacy flag
-  ``polyak_averaging=True`` keeps the network in use at the stage start in that mean (weight
-  ``1/k``) and stays as it is.
+  a_zeta=1.0)`` installs the running mean of the RECEIVED versions; ``polyak_averaging=True``
+  also keeps the network in use at the stage start in that mean (weight ``1/k``).
 
 Semantics in the sampler: ``docs/stages.md``, "Installation rules".
 """
@@ -46,15 +44,13 @@ def _real(value, name: str) -> float:
 @dataclass(frozen=True)
 class RandomisedInstallation:
     """
-    Randomised installation (paper def:randomised, 2026-10-23, paper §6.5): install the newest received
-    surrogate version before outer iteration ``n + 1`` with probability
+    Randomised installation (experimental): install the newest received surrogate version before outer iteration ``n + 1`` with probability
     ``lambda_n = min{1, (n / n_lambda)^(-a_lambda)}`` (``lambda_n = 1`` for ``n <= n_lambda``).
 
     Args:
         n_lambda: ``>= 1``, finite: the number of outer iterations during which every pending
             version is installed at once.
-        a_lambda: in ``(0, 1]``: the decay exponent; ``a_lambda <= 1`` keeps ``sum lambda_n``
-            infinite, so the chain keeps installing as long as new versions arrive.
+        a_lambda: in ``(0, 1]``: the decay exponent of ``lambda_n``.
     """
 
     n_lambda: float
@@ -80,8 +76,7 @@ class RandomisedInstallation:
 @dataclass(frozen=True)
 class AveragedInstallation:
     """
-    Averaged installation (paper def:averaged, 2026-10-23, paper §6.5): the ``j``-th version received
-    in the stage enters the running average with gain ``zeta_j = min{1, (j / j0)^(-a_zeta)}``,
+    Averaged installation (experimental): the ``j``-th version received in the stage enters the running average with gain ``zeta_j = min{1, (j / j0)^(-a_zeta)}``,
     ``average_j = average_{j-1} + zeta_j * (version_j - average_{j-1})``, and the average is
     installed. ``average_0`` is the network in use at the stage start (projected onto the weight
     box); ``zeta_1 = 1``, so the first received version replaces it.
@@ -89,8 +84,8 @@ class AveragedInstallation:
     Args:
         j0: integer ``>= 1``: the warm-up, ``zeta_j = 1`` (no averaging) for ``j <= j0``.
         a_zeta: in ``(0, 1]``: the decay exponent of the gain; ``j0 = 1, a_zeta = 1`` is the
-            running mean of the received versions (``Stage.polyak_averaging=True`` is the legacy
-            running mean that also keeps the stage-start network in, with weight ``1/k``).
+            running mean of the received versions (``Stage.polyak_averaging=True`` is the running
+            mean that also keeps the stage-start network in, with weight ``1/k``).
         weight_box: ``None`` (no projection) or ``omega > 0`` finite: every received version's
             model parameters are clipped to ``[-omega, omega]`` componentwise before averaging
             (the error-model entries of ``Stage.surrogate_error_model`` are not clipped).

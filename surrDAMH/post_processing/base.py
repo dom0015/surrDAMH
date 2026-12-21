@@ -6,19 +6,11 @@ attributes ``Samples.__init__`` (``loading.py``) sets, declared here as class-le
 annotations so a type checker can see them from every layer, plus the small resolver
 helpers shared by ``statistics.py``, ``plots.py`` and ``html_report.py``.
 
-``Samples`` used to be assembled from three independent mixins (``SamplesStatistics``,
-``SamplesPlots``, ``SamplesReports``) that each read attributes/methods defined only on
-a sibling mixin or on ``Samples`` itself -- correct at runtime (Python resolves ``self``
-against the final MRO), but invisible to a type checker looking at one file at a time.
-``SamplesBase`` breaks that: the three mixins now form a linear chain
-(``SamplesStatistics(SamplesBase)`` -> ``SamplesPlots(SamplesStatistics)`` ->
-``SamplesReports(SamplesPlots)`` -> ``Samples(SamplesReports)``), and everything a layer
-needs from "below" is visible through ordinary single inheritance.
-
-No behaviour changes here: the six methods below are moved verbatim from
-``Samples`` in ``loading.py``; ``Samples.__init__`` (and the methods that only
-``Samples`` itself needs -- ``load_notes``, ``load_subchain_stats``, ``load_adaptive_stats``, ``summarize``,
-``get_summary``, ``load_snapshots``) stay in ``loading.py``.
+The layers form a linear chain: ``SamplesStatistics(SamplesBase)`` -> ``SamplesPlots`` ->
+``SamplesReports`` -> ``Samples``. Everything a layer needs from below is visible through
+single inheritance. ``Samples.__init__`` and the methods only ``Samples`` needs
+(``load_notes``, ``load_subchain_stats``, ``load_adaptive_stats``, ``summarize``,
+``get_summary``, ``load_snapshots``) are in ``loading.py``.
 """
 
 from __future__ import annotations
@@ -56,10 +48,10 @@ class SamplesBase:
     notes: List[pd.DataFrame]
     subchain_stats: List[pd.DataFrame]
     adaptive_stats: List[pd.DataFrame]  # empty DataFrame for a stage whose proposal did not adapt
-    # lineage / selection (2026-10-08, see Samples.__init__)
+    # lineage / selection (see Samples.__init__)
     stage_sampling_dirs: List[str]      # [stage] -> sampling_output/ of the run that wrote it
     chain_indices: List[List[int]]      # [stage] -> original chain numbers in this object (all of them;
-                                        # the posterior_view() keeps those with include = 1, 2026-10-09)
+                                        # the posterior_view() keeps those with include = 1)
     no_chains_original: List[int]       # [stage] -> chains (rank files) before the selection
     lineage_note: str | None
 
@@ -69,9 +61,8 @@ class SamplesBase:
 
         Entries may be positional indices (``int``) or stage names as produced by
         ``surrDAMH.stages.stage_name()`` (``str``, e.g. ``"alg0000_MH"``) -- string
-        entries are resolved against ``self.stage_names`` first (WS9 bullet 5), then the
-        existing index-based validation below runs unchanged, so a caller that only ever
-        passed integers sees no behaviour change.
+        entries are resolved against ``self.stage_names`` first, then the
+        index-based validation below runs.
         """
         if stages_to_disp is None:
             return list(range(self.no_stages))
@@ -100,9 +91,7 @@ class SamplesBase:
         """
         Validated burn-in table for ``stages_to_disp``: ``burn_in[position][chain]``.
 
-        ``None`` means no burn-in anywhere. A wrongly shaped table used to be swallowed by
-        an ``except BaseException`` that printed "CHAIN ... NOT AVAILABLE" per chain
-        (finding P6); it is now reported once, here, for what it is.
+        ``None`` means no burn-in anywhere. A wrongly shaped table raises ``ValueError``.
 
         Raises:
             ValueError: ``burn_in`` does not have one entry per displayed stage, or one
@@ -130,9 +119,7 @@ class SamplesBase:
 
         Raises:
             AttributeError: this ``Samples`` was built with ``decompress_samples=False``,
-                so there are no decompressed chains. Before WS9b this surfaced as a
-                per-chain "NOT AVAILABLE" print from an ``except BaseException`` that
-                mis-reported a constructor choice as missing data (finding P6).
+                so there are no decompressed chains.
         """
         stage = self.list_of_stages[stage_index]
         samples = getattr(stage, "samples", None)
@@ -148,13 +135,12 @@ class SamplesBase:
     def _resolve_chains(self, stage_index: int, chains_to_disp: Iterable | None) -> List[int]:
         """
         POSITIONS (in ``list_of_stages[stage_index]``'s chain lists) of the chains of stage
-        ``stage_index`` to include, honouring ``chains_to_disp`` (WS9b, finding P5: the
-        argument is never silently ignored).
+        ``stage_index`` to include, honouring ``chains_to_disp`` (never silently ignored).
 
         ``chains_to_disp`` holds ORIGINAL chain numbers (the position of the chain's
-        ``rank%04d`` file in its stage, 2026-10-08); a chain removed by the selection mask is
+        ``rank%04d`` file in its stage); a chain removed by the selection mask is
         simply not included. ``None`` means every kept chain of that stage. Without a selection
-        positions and original numbers coincide, so this is the behaviour of WS9b unchanged.
+        positions and original numbers coincide.
 
         Raises:
             IndexError: a requested chain does not exist in this stage.

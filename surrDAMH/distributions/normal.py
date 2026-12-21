@@ -7,15 +7,15 @@ from scipy.linalg import cho_factor, cho_solve
 
 from surrDAMH.distributions.parent import Distribution
 
-#: Symmetry check of a full covariance (2026-11-27, note 46): ``max|C - C^T| <= COVARIANCE_SYMMETRY_RTOL *
-#: max|C|``. The Cholesky factor reads the lower triangle only (``np.linalg.solve`` used the whole matrix),
+#: Symmetry check of a full covariance: ``max|C - C^T| <= COVARIANCE_SYMMETRY_RTOL *
+#: max|C|``. The Cholesky factor reads the lower triangle only,
 #: so a visibly non-symmetric matrix is refused instead of being silently symmetrised.
 COVARIANCE_SYMMETRY_RTOL = 1e-10
 
 
 def _factorise_covariance(cov: npt.NDArray) -> tuple[npt.NDArray, bool]:
     """
-    ``cho_factor(cov, lower=True)`` of a full covariance matrix, with readable errors (2026-11-27, note 46).
+    ``cho_factor(cov, lower=True)`` of a full covariance matrix, with readable errors.
 
     Raises:
         ValueError: ``cov`` is not a finite square matrix, or not symmetric (``COVARIANCE_SYMMETRY_RTOL``).
@@ -47,13 +47,12 @@ class Normal(Distribution):
     - likelihood: ``Normal(mean=observed_data, sd=noise_sd)``, i.e. the data are the mean
       and ``sd`` is the noise level (scalar or one value per observation).
     - correlated: ``Normal(mean=m, cov=C)``. ``C`` must be symmetric positive definite; it is
-      factorised once (Cholesky) at construction (2026-11-27).
+      factorised once (Cholesky) at construction.
     """
 
-    # 2026-11-27 (note 46): the Cholesky factor of a full covariance lives in this slot, OUTSIDE
-    # ``__dict__``: the pickle (``__getstate__``) and the cross-rank configuration fingerprint
-    # (``normalize_for_comparison`` reads ``__dict__``) stay those of d2cb8eb; ``__setstate__``
-    # recomputes the factor, also for pickles written before.
+    # The Cholesky factor of a full covariance lives in this slot, OUTSIDE ``__dict__``: it is not
+    # pickled (``__getstate__``) and not part of the cross-rank configuration fingerprint
+    # (``normalize_for_comparison`` reads ``__dict__``); ``__setstate__`` recomputes it.
     __slots__ = ("_cov_factor",)
 
     def __init__(self, mean: npt.ArrayLike | float = 0.0, cov: npt.NDArray | None = None,
@@ -70,8 +69,8 @@ class Normal(Distribution):
                 when the solver or ``Problem(no_parameters=/no_observations=)`` supplies
                 it. Used on its own, such an object behaves as a 1-D distribution.
         """
-        # dimension-free: a scalar mean with neither dim nor cov (2026-10-08); keeps n = 1 so
-        # direct use of the object is unchanged, but Problem broadcasts it (with_dimension)
+        # dimension-free: a scalar mean with neither dim nor cov; keeps n = 1 so
+        # direct use of the object works, and Problem broadcasts it (with_dimension)
         self.dimension_free = bool(np.isscalar(mean) and dim is None and cov is None)
         self._init_args = {"mean": mean, "sd": sd}
         if np.isscalar(mean):
@@ -99,11 +98,11 @@ class Normal(Distribution):
             self.rvs = self.calculate_rvs_uncorrelated
 
     def __getstate__(self) -> dict:
-        """Pickle state: ``__dict__`` only, as before 2026-11-27 (the Cholesky factor is not pickled)."""
+        """Pickle state: ``__dict__`` only (the Cholesky factor is not pickled)."""
         return self.__dict__
 
     def __setstate__(self, state: dict) -> None:
-        """Restores ``__dict__`` and recomputes the Cholesky factor of a full covariance (2026-11-27)."""
+        """Restores ``__dict__`` and recomputes the Cholesky factor of a full covariance."""
         self.__dict__.update(state)
         if "cov" in state:
             self._cov_factor = _factorise_covariance(self.cov)
@@ -131,8 +130,8 @@ class Normal(Distribution):
     def calculate_logpdf_multivariate(self, sample):
         """Calculates logpdf of N(mean,cov) up to an additive constant."""
         v = self.mean - sample.ravel()
-        # Cholesky factor from the constructor (2026-11-27); no finiteness check, so that a non-finite
-        # sample (a divergent leapfrog) gives a non-finite value, as np.linalg.solve did, not an exception
+        # Cholesky factor from the constructor; no finiteness check, so that a non-finite
+        # sample (a divergent leapfrog) gives a non-finite value, not an exception
         invCv = cho_solve(self._cov_factor, v, check_finite=False)
         return -0.5*np.dot(v, invCv)
 
@@ -151,8 +150,8 @@ class Normal(Distribution):
     def calculate_rvs_uncorrelated(self, generator: np.random.Generator | None = None):
         """Returns a random sample from N(mean,sd).
 
-        ``generator`` (G4): draw from this ``np.random.Generator`` instead of the global,
-        unseeded NumPy RNG. ``None`` keeps the historical global-RNG behaviour bit-for-bit.
+        ``generator``: draw from this ``np.random.Generator`` instead of the global,
+        unseeded NumPy RNG.
         """
         if generator is not None:
             return generator.standard_normal(self.n) * self.sd + self.mean
@@ -170,7 +169,7 @@ class StandardizedNormal(Distribution):
     Internal-space view of a ``Normal`` prior: the chain samples ``z ~ N(0, I)`` and
     ``transform(z) = mean + L z`` (``L L^T = cov``, or ``L = diag(sd)``) gives the physical
     parameters. Built automatically by ``Problem`` (hence ``run_sampling``, ``run_sampling_local`` and ``TestData``)
-    for every ``Normal`` prior (2026-09-22, author decision), so all priors share the standard
+    for every ``Normal`` prior, so all priors share the standard
     normal internal space that ``PriorIndependentComponents`` already used: proposal scales,
     pCN and the dimension-robust Hamiltonian proposal then mean the same thing for every prior.
 

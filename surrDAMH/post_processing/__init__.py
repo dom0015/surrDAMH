@@ -3,22 +3,16 @@
 """
 Post-processing of one sampling run (output format v2, see ``docs/outputs.md``).
 
-``surrDAMH.post_processing`` used to be a single 2400-line module; WS9b split it into
-``base`` (the shared attribute contract and stage/chain/burn-in resolvers), ``statistics``
-(moments, ESS, R-hat, autocorrelation, best fits), ``plots`` (matplotlib figures),
-``html_report`` (the extended HTML report) and ``loading`` (construction from
-:func:`surrDAMH.modules.run_data.read_run`). ``Samples`` is a linear chain of these
-layers -- ``SamplesStatistics(SamplesBase)`` -> ``SamplesPlots`` -> ``SamplesReports`` ->
-``Samples`` -- so each layer sees what it uses from the layer(s) below it through
-ordinary inheritance. This package is the facade: every name that was importable from
-``surrDAMH.post_processing`` before is importable from it still.
+``Samples`` is the entry point: it loads the output of a run and provides statistics (moments, ESS,
+R-hat, autocorrelation, best fits), matplotlib figures and the HTML report. The modules ``base``,
+``statistics``, ``plots``, ``html_report`` and ``loading`` are layers of ``Samples`` and an
+implementation detail; import names from this package.
 
     from surrDAMH.post_processing import Samples
     samples = Samples(no_parameters, output_dir)   # output_dir CONTAINS sampling_output/
 
 ``Samples(..., include_previous=None, selection=None)`` also reads a lineage of continued runs
-(``read_lineage``) and applies a (stage, chain) selection mask (``post_processing.selection``,
-2026-10-08).
+(``read_lineage``) and applies a (stage, chain) selection mask (``post_processing.selection``).
 
 ``Samples.find_best_fits`` and ``Samples.calculate_gelman_rubin`` are methods of
 ``Samples`` (defined in ``statistics.py``), not module-level functions.

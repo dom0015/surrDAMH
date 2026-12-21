@@ -16,16 +16,9 @@ def as_covariance_matrix(sd_or_cov: npt.ArrayLike, no_parameters: int) -> npt.ND
     Normalise a proposal scale to a full ``(no_parameters, no_parameters)`` covariance matrix.
 
     ``GaussRandomWalk.set_covariance`` accepts a scalar, a vector of standard deviations or a
-    covariance matrix; this function turns any of those into the one 2-D spelling.
-
-    History: it was introduced for the per-stage ``Allreduce`` of the adaptive covariance (G2,
-    2026-09-17), which used to mix 1-D and 2-D buffers across ranks and abort the job with
-    ``Message truncated`` (finding 2.5). That reduction is gone -- the ranks now exchange the
-    adaptation's sufficient statistics through ``GaussRandomWalk_adaptive.adapted_state()``,
-    whose length is fixed by ``no_parameters`` alone -- and ``GaussRandomWalk_adaptive`` keeps
-    ``sd_or_cov`` 2-D at all times, so neither runner needs this any more. It stays because it
-    is the one place that defines what an accepted ``sd_or_cov`` is, and the adaptive random
-    walk uses it to normalise its initial covariance.
+    covariance matrix; this function turns any of those into the one 2-D spelling. It defines
+    what an accepted ``sd_or_cov`` is; the adaptive random walk uses it to normalise its
+    covariance.
 
     Args:
         sd_or_cov: scalar standard deviation, 1-D vector of standard deviations, or a 2-D
@@ -51,7 +44,7 @@ def as_covariance_matrix(sd_or_cov: npt.ArrayLike, no_parameters: int) -> npt.ND
 
 
 def _is_finite(vector: npt.NDArray) -> bool:
-    """``True`` iff every entry of ``vector`` is finite (leapfrog divergence check, 2026-09-20)."""
+    """``True`` iff every entry of ``vector`` is finite (leapfrog divergence check)."""
     return bool(np.all(np.isfinite(vector)))
 
 
@@ -78,10 +71,8 @@ def subproposal_seed(block_seed: int, index: int) -> int:
     """
     Seed of sub-proposal ``index`` of a ``BlockProposal`` whose own seed is ``block_seed``.
 
-    G5 (2026-09-17): the sub-proposals used to keep whatever seed the user gave them when
-    building the ``Stage``, so every MPI rank ran the SAME sub-proposal stream and the chains
-    shared their proposal increments (finding 1.9/A13). They are now re-seeded from the
-    block's per-rank, per-stage seed instead.
+    Sub-proposals are re-seeded from the block's per-rank, per-stage seed, so that MPI chains
+    do not share sub-proposal streams.
 
     The map is injective for up to 1000 sub-proposals: ``base + 1000*block_seed + index``
     with ``index < 1000`` determines ``(block_seed, index)`` uniquely. ``base = 2**31``
@@ -95,7 +86,7 @@ def subproposal_seed(block_seed: int, index: int) -> int:
 
 def _own_acceptance_probabilities(log_acceptance_probability: float,
                                   subchain_log_acceptance_probabilities: list[float] | None) -> list[float]:
-    """The acceptance probabilities of the moves an adaptive proposal itself generated (S6):
+    """The acceptance probabilities of the moves an adaptive proposal itself generated:
     the outer one in an MH stage (``None``), the sub-chain's per-step ones in a DAMH stage."""
     if subchain_log_acceptance_probabilities is None:
         return [acceptance_probability(log_acceptance_probability)]
@@ -132,7 +123,7 @@ class Proposal:
 
     def reseed(self, seed: int) -> None:
         """
-        Replace this proposal's random generator by a freshly seeded one (G5).
+        Replace this proposal's random generator by a freshly seeded one.
 
         Used by ``BlockProposal`` to give each sub-proposal a per-rank, per-stage stream
         instead of whatever seed it was constructed with. Every proposal in this module keeps
@@ -147,7 +138,7 @@ class Proposal:
         warnings.warn(
             f"{type(self).__name__}.reseed() found no '_generator' attribute to re-seed; if this "
             "proposal owns a random generator, override reseed() so that block sub-proposals and "
-            "MPI chains do not share random streams (G5)",
+            "MPI chains do not share random streams",
             RuntimeWarning,
             stacklevel=2,
         )
@@ -159,7 +150,7 @@ class Proposal:
         Feed one accept/reject outcome to the proposal; no-op unless the proposal adapts.
 
         Called by the algorithms once per (outer) iteration, AFTER the accept/reject decision
-        has been applied to the chain (2026-09-20), with
+        has been applied to the chain, with
 
         * ``proposed_sample``: the proposed parameters,
         * ``log_acceptance_probability``: the log of their Metropolis acceptance probability
@@ -172,14 +163,13 @@ class Proposal:
           in order; ``-inf`` for a non-finite or out-of-bounds sub-chain proposal); ``None`` in
           an MH stage. Passed on EVERY outer iteration, pre-rejected ones included.
 
-        Which signal drives what (S6, 2026-10-10): the proposal that generated the sub-chain
-        steps adapts its STEP on the sub-chain probabilities -- they are its own acceptance
-        probabilities (``GaussRandomWalk_adaptive`` / ``PCN_adaptive``: one Robbins-Monro step
-        per sub-chain step; the Hamiltonian dual averaging: their mean). The outer
+        Which signal drives what: the proposal that generated the sub-chain steps adapts its
+        STEP on the sub-chain probabilities -- they are its own acceptance probabilities
+        (``GaussRandomWalk_adaptive`` / ``PCN_adaptive``: one Robbins-Monro step per sub-chain
+        step; the Hamiltonian dual averaging: their mean). The outer
         ``log_acceptance_probability`` drives the step only in an MH stage, where it IS the
         proposal's own acceptance probability; in a DAMH stage it measures the surrogate error,
-        not the step (``library_notes/16_adaptivity_options_research_2026-09-20.md`` §2 items 1,
-        2 and 8). State-based estimates (the random walk's covariance shape) use
+        not the step. State-based estimates (the random walk's covariance shape) use
         ``current_sample``, once per outer iteration.
 
         The fixed signature makes a wrong keyword an error for every proposal, not only for
@@ -198,8 +188,8 @@ class Proposal:
 
     def adapted_summary(self) -> dict:
         """
-        Diagnostic snapshot of this proposal's adapted state, for the carry-over report
-        (2026-09-21); ``{}`` unless overridden. Unlike :meth:`carry_over`, this is NEVER
+        Diagnostic snapshot of this proposal's adapted state, for the carry-over report;
+        ``{}`` unless overridden. Unlike :meth:`carry_over`, this is NEVER
         consumed by ``build_proposal`` -- it exists only so ``continuation.save_carry_over``
         and the HTML report can show what the pooled adaptation actually looked like (e.g. the
         random walk's ``base_cov``/``log_sigma`` separately from the combined ``sd_or_cov``
@@ -208,11 +198,10 @@ class Proposal:
         """
         return {}
 
-    # -- deferred adaptation (2026-10-23, paper §6.5) -----------------------------------
+    # -- deferred adaptation -------------------------------------------------------------
     def set_deferred_adaptation(self, deferred: bool) -> None:
         """
-        Switch deferred adaptation on or off (2026-10-23, paper §6.5, "One step of the
-        production stage", step (4)).
+        Switch deferred adaptation on or off (experimental).
 
         In deferred mode the parameters an adaptive proposal actually proposes with (its LIVE
         parameters) change only at :meth:`apply_pending_adaptation` (= an installation), and
@@ -220,7 +209,7 @@ class Proposal:
         ONCE per installation, on the mean acceptance probability ``adapt()`` gathered since the
         previous one: the recursion's index counts installations, so the adaptation is
         closed-loop at the installation time scale (a per-sub-step recursion fed by acceptances
-        of frozen parameters would be open-loop and run off, 2026-10-23 smoke run). State-based
+        of frozen parameters would be open-loop and run off). State-based
         estimates (the random walk's covariance shape) and the ``adaptation_stats`` periods keep
         following ``adapt()``. Switching it off applies once (with the gathered acceptances)
         and returns to the default behaviour.
@@ -230,8 +219,8 @@ class Proposal:
 
     def apply_pending_adaptation(self) -> bool:
         """
-        Install the recursion's current values as the live parameters (deferred mode only,
-        2026-10-23, paper §6.5); returns ``True`` iff the live parameters changed.
+        Install the recursion's current values as the live parameters (deferred mode only);
+        returns ``True`` iff the live parameters changed.
 
         Base implementation: a fixed proposal has nothing pending, returns ``False``.
         """
@@ -258,12 +247,12 @@ class Proposal:
 
 class _MultivariateNormalDraw:
     """
-    ``RandomState.multivariate_normal(mean, cov)`` with the factor of ``cov`` cached (2026-11-24).
+    ``RandomState.multivariate_normal(mean, cov)`` with the factor of ``cov`` cached.
 
-    numpy's legacy routine runs an SVD of ``cov`` on EVERY call (0.7 ms at d = 137,
-    ``library_notes/45_*``); this keeps its factor ``sqrt(s)[:, None] * v`` and repeats its
-    arithmetic (a ``standard_normal(d)`` row times the factor, plus the mean), so the draws and the
-    random stream are bit for bit those of ``multivariate_normal`` (``tests/unit/test_proposals.py``).
+    numpy's legacy routine runs an SVD of ``cov`` on EVERY call; this keeps its factor
+    ``sqrt(s)[:, None] * v`` and repeats its arithmetic (a ``standard_normal(d)`` row times the
+    factor, plus the mean), so the draws and the random stream are bit for bit those of
+    ``multivariate_normal``.
     The factor is recomputed whenever ``cov`` is a different array object than the cached one;
     numpy's "not symmetric positive-semidefinite" warning is then issued once per matrix instead of
     at every draw.
@@ -325,13 +314,13 @@ class GaussRandomWalk(Proposal):  # initiated by SAMPLERs
         return likelihood_part, prior_part
 
 
-#: generalized pCN (2026-11-24, placeholder): relative tolerance of the symmetry check of ``reference_cov``
+#: generalized pCN: relative tolerance of the symmetry check of ``reference_cov``
 #: (``max |S - S^T| <= tol * max(1, max |S|)``); a smaller asymmetry is removed by ``(S + S^T) / 2``
 GENERALIZED_PCN_SYMMETRY_RTOL = 1e-8
-#: generalized pCN (2026-11-24, placeholder): eigenvalues of ``reference_cov`` above 1 by at most this
+#: generalized pCN: eigenvalues of ``reference_cov`` above 1 by at most this
 #: are clipped to 1; a larger excess raises ``ValueError``
 GENERALIZED_PCN_EIGENVALUE_CLIP = 1e-8
-#: generalized pCN (2026-11-24, placeholder): directions with ``1 - c_i <=`` this are plain pCN directions
+#: generalized pCN: directions with ``1 - c_i <=`` this are plain pCN directions
 GENERALIZED_PCN_UNIT_TOLERANCE = 1e-12
 
 
@@ -339,7 +328,7 @@ def generalized_pcn_reference(reference_cov: npt.ArrayLike,
                               no_parameters: int | None = None) -> tuple[npt.NDArray, npt.NDArray]:
     """
     Validate the reference covariance ``Sigma`` of a generalized pCN proposal (Rudolf & Sprungk
-    2018; 2026-11-24) and return ``(V_r, c_r)``: the eigenvectors (``d x r``) and eigenvalues of
+    2018) and return ``(V_r, c_r)``: the eigenvectors (``d x r``) and eigenvalues of
     ``Sigma = V diag(c) V^T`` whose ``c_i < 1`` (``1 - c_i > GENERALIZED_PCN_UNIT_TOLERANCE``); the
     remaining directions move as plain pCN. ``r = 0`` (e.g. ``Sigma = I``) gives empty arrays.
 
@@ -375,7 +364,7 @@ def generalized_pcn_reference(reference_cov: npt.ArrayLike,
 
 def reference_cov_fingerprint(reference_cov: npt.ArrayLike) -> float:
     """
-    Short fingerprint of a generalized pCN's ``reference_cov`` (2026-11-24): the first 52 bits of
+    Short fingerprint of a generalized pCN's ``reference_cov``: the first 52 bits of
     the SHA-256 of its shape and float64 bytes, as a float (exact in float64). It travels in the
     carry-over next to ``"beta_generalized"`` so that a tuned ``beta`` is handed on only to a
     stage with the same matrix; numeric so that the carry-over prints and ``.npz`` file keep it.
@@ -386,14 +375,14 @@ def reference_cov_fingerprint(reference_cov: npt.ArrayLike) -> float:
 
 
 def fingerprint_hex(fingerprint: float) -> str:
-    """The 13-hex-digit identifier of a :func:`reference_cov_fingerprint` value (2026-11-24): the same
+    """The 13-hex-digit identifier of a :func:`reference_cov_fingerprint` value: the same
     string names the ``reference_cov_<hex>.npy`` file of the run output and labels the HTML report."""
     return format(int(fingerprint), "013x")
 
 
 def is_unit_covariance(sd_or_cov: npt.ArrayLike) -> bool:
     """``True`` iff ``sd_or_cov`` (scalar or vector of sds, or a covariance matrix) is exactly the
-    identity covariance -- what a generalized pCN needs of the internal prior (2026-11-24)."""
+    identity covariance -- what a generalized pCN needs of the internal prior."""
     array = np.asarray(sd_or_cov, dtype=float)
     if array.ndim <= 1:
         return bool(np.all(array == 1.0))
@@ -412,7 +401,7 @@ class PCN(Proposal):  # preconditioned Crank-Nicolson proposal
     non-Gaussian prior silently produces an incorrect chain; go through
     ``build_proposal``/``Stage(proposal=surrDAMH.proposals.PCN(...))`` instead of instantiating it by hand.
 
-    Generalized pCN (Rudolf & Sprungk 2018; 2026-11-24): with ``reference_cov = Sigma`` (eigenvalues
+    Generalized pCN (Rudolf & Sprungk 2018): with ``reference_cov = Sigma`` (eigenvalues
     in ``(0, 1]``, prior covariance ``I``) the proposal is ``x' = m + A (x - m) + B xi``,
     ``xi ~ N(0, I)``, with the SYMMETRIC ``A = V diag(sqrt(1 - beta^2 c)) V^T`` and
     ``B = V diag(beta sqrt(c)) V^T`` (``Sigma = V diag(c) V^T``): ``A`` symmetric and ``A^2 + B^2 = I``
@@ -434,8 +423,8 @@ class PCN(Proposal):  # preconditioned Crank-Nicolson proposal
             prior_sd_or_cov: standard deviations (1D) or covariance matrix (2D) of the prior
             seed: random seed for reproducibility
             reference_cov: ``None`` (default) = plain pCN. A ``(d, d)`` symmetric matrix with
-                eigenvalues in ``(0, 1]`` = generalized pCN (2026-11-24, see the class
-                docstring); needs ``prior_sd_or_cov`` = the identity (``ValueError`` otherwise).
+                eigenvalues in ``(0, 1]`` = generalized pCN (see the class docstring); needs
+                ``prior_sd_or_cov`` = the identity (``ValueError`` otherwise).
         """
         super().__init__()
         assert 0 < beta <= 1, f"pCN beta must be in (0, 1], got {beta}"
@@ -445,7 +434,7 @@ class PCN(Proposal):  # preconditioned Crank-Nicolson proposal
         self._generator = np.random.RandomState(seed=seed)
         self._multivariate_draw = _MultivariateNormalDraw()
         self._set_prior_covariance(prior_sd_or_cov)
-        # generalized pCN (2026-11-24): eigen-decomposition once; None/empty = plain pCN formula
+        # generalized pCN: eigen-decomposition once; None/empty = plain pCN formula
         self.generalized = reference_cov is not None
         self._reference_vectors: npt.NDArray | None = None
         self._reference_eigenvalues: npt.NDArray | None = None
@@ -481,7 +470,7 @@ class PCN(Proposal):  # preconditioned Crank-Nicolson proposal
             noise = self._multivariate_draw(self._generator, np.zeros(self.no_parameters), self._prior_cov)
         if self._reference_vectors is None:
             return self.prior_mean + np.sqrt(1 - self.beta**2) * shift + self.beta * noise
-        # generalized pCN (2026-11-24): x' = m + A s + B xi with A, B symmetric functions of Sigma,
+        # generalized pCN: x' = m + A s + B xi with A, B symmetric functions of Sigma,
         # written as plain pCN plus corrections in the r directions with c_i < 1
         V, c = self._reference_vectors, self._reference_eigenvalues
         a0 = np.sqrt(1 - self.beta**2)
@@ -499,9 +488,7 @@ class PCN(Proposal):  # preconditioned Crank-Nicolson proposal
 class GaussRandomWalk_adaptive(GaussRandomWalk):  # initiated by SAMPLERs
     """
     Adaptive Gaussian random walk: shrinkage-regularised Haario covariance for the SHAPE and a
-    Robbins-Monro recursion on the log-scale for the SCALE (rewritten 2026-09-20, recommendation
-    2 of ``library_notes/16_adaptivity_options_research_2026-09-20.md`` §5; prototype formulas in
-    that study's ``proto/RESULTS_PROTO.md`` §1, "AMShrinkRM").
+    Robbins-Monro recursion on the log-scale for the SCALE.
 
     Per ``adapt()`` call (one per outer iteration of the stage)::
 
@@ -509,7 +496,7 @@ class GaussRandomWalk_adaptive(GaussRandomWalk):  # initiated by SAMPLERs
             n_scale     += 1
             log_sigma   += n_scale**(-0.7) * (alpha - target_rate)  [Andrieu & Thoms 2008 Alg. 4]
         n           += 1
-        (mean, M2)   = Welford update with the POST-decision chain state  [C1: done by the
+        (mean, M2)   = Welford update with the POST-decision chain state  [done by the
                        algorithm on the shared PosteriorStatistics, see "Statistics" below]
 
     and, every ``period`` iterations once ``statistics.n >= warmup``::
@@ -519,57 +506,46 @@ class GaussRandomWalk_adaptive(GaussRandomWalk):  # initiated by SAMPLERs
         C            = (1 - delta) * C + delta * (tr C / d) * I    [Ledoit-Wolf-style shrinkage]
         base_cov     = (2.38**2/d) * (C + 1e-6 * (tr C / d) * I)   [relative ridge]
 
-    (2026-11-19) started with a non-isotropic ``sd_or_cov`` ``C0``, the shrinkage and the ridge use
+    Started with a non-isotropic ``sd_or_cov`` ``C0``, the shrinkage and the ridge use
     ``s * C0``, ``s = tr(C0^-1 C) / d``, in place of ``(tr C / d) * I`` (``shrinkage_target``);
     ``adapt_shape=False`` installs nothing: only the scale adapts.
 
     The proposal is ``x' = x + exp(log_sigma) * L z``, ``L L^T = base_cov``, ``z ~ N(0, I)``;
-    ``self.sd_or_cov`` is kept equal to ``exp(2*log_sigma) * base_cov`` (always 2-D) so that every
-    existing reader of it -- the stage hand-over, ``as_covariance_matrix``, the start-up prints --
-    keeps working.
-
-    What was REMOVED with the rewrite (breaking, see CHANGELOG): ``corr_limit`` (the entrywise
-    correlation clip, which made the covariance indefinite and had numpy draw ~every proposal
-    through an SVD fallback -- 19 750 warnings in a 20 000-evaluation prototype run), the
-    ``sample_limit`` bounded history (unstable: a 4-orders-of-magnitude scale blow-up in the
-    2026-09-18 study), the ``coef`` acceptance feedback, the stored sample/weight history and the
-    degenerate-weights guard they needed. The ridge is RELATIVE to ``tr C / d`` rather than the
-    prototype's absolute ``1e-6``, so the regularisation does not depend on the units of the
+    ``self.sd_or_cov`` is kept equal to ``exp(2*log_sigma) * base_cov`` (always 2-D) for its
+    readers (the stage hand-over, ``as_covariance_matrix``, the start-up prints). The ridge is
+    RELATIVE to ``tr C / d``, so the regularisation does not depend on the units of the
     parameters.
 
-    Which signal drives what (S6, 2026-10-10). ``alphas`` is
+    Which signal drives what. ``alphas`` is
 
     * MH stage (``subchain_log_acceptance_probabilities is None``): the single value
-      ``min(1, exp(log_acceptance_probability))`` -- bit for bit the recursion before S6
-      (``n_scale == n`` throughout);
+      ``min(1, exp(log_acceptance_probability))`` (``n_scale == n`` throughout);
     * DAMH stage: ``min(1, exp(la_j))`` for every sub-chain step ``j = 1..K`` in order, i.e. the
       proposal's OWN per-step acceptance probabilities against the surrogate posterior (``-inf``
       = 0 for a non-finite / out-of-bounds sub-chain proposal), on every outer iteration
       including the pre-rejected ones. The outer (exact) acceptance probability is NOT used for
-      the scale: it measures the surrogate error, not the step, and feeding it back made the
-      per-step scale 1.5-7x too large for ``K = 5..20`` (S6 evidence in CHANGELOG.md, note 21
-      §6 item 4, `16` §2 items 1-2). ``n_scale`` then counts sub-chain steps (``K`` per call), so
-      the gain ``n_scale**(-0.7)`` decays per sub-chain step.
+      the scale: it measures the surrogate error, not the step. ``n_scale`` then counts
+      sub-chain steps (``K`` per call), so the gain ``n_scale**(-0.7)`` decays per sub-chain step.
 
     The SHAPE (Welford statistics, covariance install every ``period`` calls once
     ``statistics.n >= warmup``) and the ``adaptation_stats`` rows stay keyed on ``n`` = the number of
     ``adapt()`` calls = outer iterations, in every stage. ``adaptation_stats`` column
     ``mean_acceptance_probability`` is the mean of the ``alphas`` of the period: the outer
     acceptance probability in an MH stage, the sub-chain per-step acceptance probability in a
-    DAMH stage. The OUTER acceptance of a DAMH stage is still reported (``notes``,
-    ``subchain_stats``) but no longer targeted.
+    DAMH stage. The OUTER acceptance of a DAMH stage is reported (``notes``,
+    ``subchain_stats``) but not targeted.
 
-    Statistics (C1, 2026-10-11, author decision D7). The Welford statistics ``(n, mean, M2)`` live
-    in a ``PosteriorStatistics`` object (``modules/posterior_statistics.py``). In a sampling stage
-    it is the chain's ONE persistent object (``statistics=<shared>``): the algorithm updates it
-    once per outer iteration of every stage, BEFORE calling ``adapt()``, and the runners pool it
-    across ranks and carry it to the next stage and run. ``adapt()`` then only reads it: the
-    install condition is ``statistics.n >= warmup`` (every ``period`` ``adapt()`` calls). In the
-    first stage of a run the object starts empty and ``statistics.n == n``, so the stage is bit
-    for bit the code before C1; a LATER adaptive random-walk stage starts with the pooled
-    statistics of all previous stages and installs its shape at its first period boundary. With
-    ``statistics=None`` (default; a stand-alone proposal, the S2 exact step's own random walk)
-    the proposal owns a private object and updates it in ``adapt()`` itself, exactly as before.
+    Statistics. The Welford statistics ``(n, mean, M2)`` live in a ``PosteriorStatistics``
+    object (``modules/posterior_statistics.py``). In a sampling stage it is the chain's ONE
+    persistent object (``statistics=<shared>``): the algorithm updates it once per outer
+    iteration of every stage, BEFORE calling ``adapt()``, and the runners pool it across ranks
+    and carry it to the next stage and run. ``adapt()`` then only reads it: the install
+    condition is ``statistics.n >= warmup`` (every ``period`` ``adapt()`` calls). In the first
+    stage of a run the object starts empty and ``statistics.n == n``; a LATER adaptive
+    random-walk stage starts with the pooled statistics of all previous stages and installs its
+    shape at its first period boundary. With ``statistics=None`` (default; a stand-alone
+    proposal, e.g. the exact step's own random walk) the proposal owns a private object and
+    updates it in ``adapt()`` itself.
 
     Cross-rank hand-over: the runners pool the statistics (one ``Allgather`` of
     ``PosteriorStatistics.as_vector()`` per stage end); ``adapted_state()`` /
@@ -577,7 +553,7 @@ class GaussRandomWalk_adaptive(GaussRandomWalk):  # initiated by SAMPLERs
     rows ``set_pooled_state`` re-installs the shape from the (already pooled) statistics.
     ``n_scale`` is not pooled.
 
-    Deferred adaptation (2026-10-23, paper §6.5; ``set_deferred_adaptation``): the live pair
+    Deferred adaptation (experimental, ``set_deferred_adaptation``): the live pair
     ``(_live_log_sigma, _live_L)`` changes only at ``apply_pending_adaptation``, which makes ONE
     Robbins-Monro step ``log_sigma += j**(-0.7) * (mean alpha - target_rate)`` on the acceptance
     probabilities gathered since the previous installation, ``j`` counting installations
@@ -588,11 +564,9 @@ class GaussRandomWalk_adaptive(GaussRandomWalk):  # initiated by SAMPLERs
     adaptation_stats_header = ["n", "mean_acceptance_probability", "log_sigma",
                               "trace_C_over_d", "shrinkage_delta"]
 
-    #: deferred adaptation (2026-10-23, paper §6.5): ``True`` = ``propose_sample`` draws with the
-    #: live pair ``(_live_log_sigma, _live_L)``, changed only by ``apply_pending_adaptation``, and
-    #: ``log_sigma`` makes ONE Robbins-Monro step per installation, ``log_sigma += j**(-0.7) *
-    #: (mean alpha since the last installation - target_rate)``, ``j = _deferred_index`` counting
-    #: installations; the covariance shape is still installed at ``adapt()`` period boundaries
+    #: deferred adaptation: ``True`` = ``propose_sample`` draws with the live pair
+    #: ``(_live_log_sigma, _live_L)``, changed only by ``apply_pending_adaptation`` (see the class
+    #: docstring); the covariance shape is still installed at ``adapt()`` period boundaries
     _deferred_adaptation: bool = False
 
     def __init__(self, no_parameters: int, sd_or_cov: npt.ArrayLike = 1.0, seed: int = 0,
@@ -603,11 +577,11 @@ class GaussRandomWalk_adaptive(GaussRandomWalk):  # initiated by SAMPLERs
             no_parameters: dimension of the parameter space.
             sd_or_cov: initial proposal scale (scalar sd, vector of sds, or covariance matrix).
                 Only the starting point of the recursion -- both scale and shape are learned.
-                2026-11-19: if it is NOT a multiple of the identity (a vector of unequal sds, a
+                If it is NOT a multiple of the identity (a vector of unequal sds, a
                 non-isotropic matrix), it is also the shrinkage target of every shape install
                 (``shrinkage_target``, see :meth:`_install_covariance_from_statistics`); a scalar,
                 equal sds or ``c * I`` give ``shrinkage_target = None`` (shrinkage towards the
-                identity, as before). Only the value given HERE counts, not a later
+                identity). Only the value given HERE counts, not a later
                 :meth:`set_covariance` (``build_proposal`` passes the stage spec's ``scale``
                 here and a carried-over covariance only through ``set_covariance``).
             seed: seed of this proposal's random generator.
@@ -617,8 +591,8 @@ class GaussRandomWalk_adaptive(GaussRandomWalk):  # initiated by SAMPLERs
             warmup: no covariance is installed before ``statistics.n >= warmup`` (the scale
                 recursion runs from the first call).
             statistics: the chain's shared ``PosteriorStatistics`` (updated by the algorithm,
-                only read here); ``None`` = a private object updated by ``adapt()`` itself (C1).
-            adapt_shape: ``False`` (2026-11-19, ``RandomWalk.adapt_shape``): only the scale
+                only read here); ``None`` = a private object updated by ``adapt()`` itself.
+            adapt_shape: ``False`` (``RandomWalk.adapt_shape``): only the scale
                 adapts; ``base_cov`` keeps the starting covariance's shape for good (no install
                 in ``adapt()``, ``set_pooled_state`` or ``build_exact_step_proposal``), and the
                 ``adaptation_stats`` columns ``trace_C_over_d`` / ``shrinkage_delta`` stay NaN.
@@ -650,8 +624,8 @@ class GaussRandomWalk_adaptive(GaussRandomWalk):  # initiated by SAMPLERs
 
     def _set_shrinkage_target(self) -> None:
         """``shrinkage_target`` = the starting ``base_cov`` unless it is a multiple of the identity
-        (then ``None``: the shrinkage towards ``(tr C / d) I`` of before, bit for bit), with its
-        Cholesky factor (2026-11-19). A starting matrix that is not positive definite cannot be a
+        (then ``None``: shrinkage towards ``(tr C / d) I``), with its
+        Cholesky factor. A starting matrix that is not positive definite cannot be a
         target: ``None`` with a warning."""
         start = self.base_cov
         self.shrinkage_target = None
@@ -668,7 +642,7 @@ class GaussRandomWalk_adaptive(GaussRandomWalk):  # initiated by SAMPLERs
         self.shrinkage_target = symmetric
         self._shrinkage_target_cholesky = cholesky
 
-    # the statistics' mean / scatter, under the names the proposal used before C1
+    # the statistics' mean / scatter, exposed as attributes of the proposal
     @property
     def mean(self) -> npt.NDArray:
         return self.statistics.mean
@@ -711,8 +685,7 @@ class GaussRandomWalk_adaptive(GaussRandomWalk):  # initiated by SAMPLERs
         try:
             self.L = np.linalg.cholesky(symmetric)
         except np.linalg.LinAlgError:
-            # never observed with the shrinkage+ridge above; kept so that a pathological
-            # estimate degrades to its PSD projection instead of aborting the run
+            # a pathological estimate degrades to its PSD projection instead of aborting the run
             eigenvalues, eigenvectors = np.linalg.eigh(symmetric)
             self.L = eigenvectors @ np.diag(np.sqrt(np.clip(eigenvalues, 1e-14, None)))
         self._update_public_covariance()
@@ -723,7 +696,7 @@ class GaussRandomWalk_adaptive(GaussRandomWalk):  # initiated by SAMPLERs
             return current_sample + np.exp(self._live_log_sigma) * (self._live_L @ z)
         return current_sample + np.exp(self.log_sigma) * (self.L @ z)
 
-    # -- deferred adaptation (2026-10-23, paper §6.5) -----------------------------------
+    # -- deferred adaptation -------------------------------------------------------------
     def set_deferred_adaptation(self, deferred: bool) -> None:
         """See ``Proposal.set_deferred_adaptation``. The live parameters are the pair
         ``(_live_log_sigma, _live_L)``; ``log_sigma``, ``L``, ``base_cov`` and ``sd_or_cov`` keep
@@ -748,7 +721,7 @@ class GaussRandomWalk_adaptive(GaussRandomWalk):  # initiated by SAMPLERs
     def apply_pending_adaptation(self) -> bool:
         """One Robbins-Monro step of ``log_sigma`` on the mean acceptance probability gathered
         since the last installation (if any), then ``(log_sigma, L)`` -> the live pair (deferred
-        mode only, 2026-10-23, paper §6.5); ``True`` iff the live pair changed."""
+        mode only); ``True`` iff the live pair changed."""
         if not self._deferred_adaptation:
             return False
         mean_alpha = self._take_deferred_mean_alpha()
@@ -760,7 +733,7 @@ class GaussRandomWalk_adaptive(GaussRandomWalk):  # initiated by SAMPLERs
 
     @property
     def live_covariance(self) -> npt.NDArray:
-        """Diagnostic (2026-10-23, paper §6.5): the covariance ``propose_sample`` actually draws
+        """Diagnostic: the covariance ``propose_sample`` actually draws
         with, ``exp(2 log_sigma) L L^T`` of the live pair in deferred mode (of the recursion
         otherwise, where it equals ``sd_or_cov`` up to rounding)."""
         if self._deferred_adaptation:
@@ -772,7 +745,7 @@ class GaussRandomWalk_adaptive(GaussRandomWalk):  # initiated by SAMPLERs
               current_sample: npt.NDArray,
               subchain_log_acceptance_probabilities: list[float] | None = None) -> None:
         if self._deferred_adaptation:
-            # deferred (2026-10-23): gather only; the scale steps once per installation
+            # deferred: gather only; the scale steps once per installation
             for alpha in _own_acceptance_probabilities(log_acceptance_probability,
                                                        subchain_log_acceptance_probabilities):
                 self._gather_deferred_alpha(alpha)
@@ -789,7 +762,7 @@ class GaussRandomWalk_adaptive(GaussRandomWalk):  # initiated by SAMPLERs
         self.n += 1
 
         # Welford update of the POST-decision chain state: done here only for a private object;
-        # a shared one has already been updated by the algorithm for this iteration (C1)
+        # a shared one has already been updated by the algorithm for this iteration
         if self._owns_statistics:
             self.statistics.update(current_sample)
 
@@ -813,20 +786,17 @@ class GaussRandomWalk_adaptive(GaussRandomWalk):  # initiated by SAMPLERs
                                             scatter: npt.NDArray | None = None) -> bool:
         """``base_cov`` = ``2.38^2/d * statistics.covariance()``: the Welford scatter with shrinkage
         towards ``(tr C / d) I`` plus a relative ridge (``PosteriorStatistics.shrunk_covariance``).
-        ``n``/``scatter`` given: from those instead of ``self.statistics`` (kept for the reference
-        implementations in the tests).
+        ``n``/``scatter`` given: from those instead of ``self.statistics``.
 
         The scale recursion learns ``log_sigma`` RELATIVE to ``base_cov``, so replacing
-        ``base_cov`` by an estimate of a different magnitude would apply the learned scale to the
-        wrong base and make the effective covariance ``exp(2 log_sigma) * base_cov`` jump by the
-        ratio of the two traces (2026-09-21: from an initial sd of 0.001 on a unit-scale target the
-        effective sd jumped 0.8 -> 776 at ``n = warmup`` and the chain froze for thousands of
-        iterations). ``log_sigma`` is therefore shifted so that the trace of the effective
+        ``base_cov`` by an estimate of a different magnitude would make the effective covariance
+        ``exp(2 log_sigma) * base_cov`` jump by the ratio of the two traces (and can freeze the
+        chain). ``log_sigma`` is therefore shifted so that the trace of the effective
         covariance is continuous across the install: the shape update changes only the shape and
         the scale stays with the Robbins-Monro recursion. The starting ``sd_or_cov`` then matters
         only during the warm-up.
 
-        Shrinkage target (2026-11-19): with a non-isotropic starting covariance
+        Shrinkage target: with a non-isotropic starting covariance
         (``shrinkage_target`` set in ``__init__``) the estimate shrinks towards it,
         ``(1 - delta) C + delta s C0`` with ``s = tr(C0^-1 C) / d``, instead of towards
         ``(tr C / d) I``, so an informative start (e.g. a Laplace approximation) is not replaced by
@@ -862,15 +832,15 @@ class GaussRandomWalk_adaptive(GaussRandomWalk):  # initiated by SAMPLERs
     # -- cross-rank hand-over -----------------------------------------------------------
     def _effective_log_scale(self) -> float:
         """``log_sigma + 0.5 log tr(base_cov)`` = half the log of the effective trace
-        ``tr(sd_or_cov)``; the base-independent quantity the ranks agree on (2026-09-21)."""
+        ``tr(sd_or_cov)``; the base-independent quantity the ranks agree on."""
         return float(self.log_sigma + 0.5 * np.log(float(np.trace(self.base_cov))))
 
     def adapted_state(self) -> npt.NDArray:
-        """``[effective log-scale]`` -- length 1, same on every rank (C1: the Welford statistics
+        """``[effective log-scale]`` -- length 1, same on every rank (the Welford statistics
         are pooled by the runner, ``PosteriorStatistics``, not through this vector).
 
-        The entry is ``log_sigma + 0.5 log tr(base_cov)`` rather than ``log_sigma`` itself
-        (2026-09-21): ``log_sigma`` is only meaningful relative to this rank's own ``base_cov``,
+        The entry is ``log_sigma + 0.5 log tr(base_cov)`` rather than ``log_sigma`` itself:
+        ``log_sigma`` is only meaningful relative to this rank's own ``base_cov``,
         which differs between ranks at the end of an adaptive stage, so averaging it would give
         the pooled proposal a rank-dependent scale once the pooled covariance is installed."""
         return np.array([self._effective_log_scale()])
@@ -878,15 +848,13 @@ class GaussRandomWalk_adaptive(GaussRandomWalk):  # initiated by SAMPLERs
     def set_pooled_state(self, states: npt.NDArray) -> None:
         """
         Combine the ``adapted_state()`` rows of all chains into this proposal. The runner has
-        ALREADY replaced ``self.statistics`` by the pooled statistics of all chains (C1).
+        ALREADY replaced ``self.statistics`` by the pooled statistics of all chains.
 
         With several rows the pooled covariance is installed from those statistics (once
         ``statistics.n >= warmup``) and the averaged effective log-scale is converted back to the
         ``log_sigma`` that reproduces it with the pooled base -- so every rank ends with the same
-        ``sd_or_cov`` whatever its own ``base_cov`` was before (2026-09-21). Pooling the SAMPLES
-        (rather than averaging per-rank covariances) is what Craiu et al. (2009) / Solonen et al.
-        (2012) recommend and what removes the 6-17x rank disagreement the 2026-09-18 study
-        measured.
+        ``sd_or_cov`` whatever its own ``base_cov`` was before. Pooling the SAMPLES (rather than
+        averaging per-rank covariances) follows Craiu et al. (2009) / Solonen et al. (2012).
 
         With a single row there is nothing to pool: the adapted covariance is left EXACTLY as the
         stage ended it (a covariance rebuilt at an arbitrary ``n`` would differ from the one
@@ -906,13 +874,13 @@ class GaussRandomWalk_adaptive(GaussRandomWalk):  # initiated by SAMPLERs
         # single row: this chain's own log_sigma and base_cov are kept exactly as they are
         self._refactor()
         if self._deferred_adaptation:
-            # stage over: live = pooled recursion, gathered acceptances dropped (2026-10-23)
+            # stage over: live = pooled recursion, gathered acceptances dropped
             self._take_deferred_mean_alpha()
             self._install_live()
 
     def carry_over(self) -> dict:
         """Stage fields this adapted proposal hands to the following stages."""
-        return {"scale": self.sd_or_cov}  # key = RandomWalk.scale (2026-09-21)
+        return {"scale": self.sd_or_cov}  # key = RandomWalk.scale
 
     def adapted_summary(self) -> dict:
         """Diagnostic-only snapshot (see ``Proposal.adapted_summary``): the pooled shape
@@ -925,8 +893,7 @@ class GaussRandomWalk_adaptive(GaussRandomWalk):  # initiated by SAMPLERs
 
 class PCN_adaptive(PCN):
     """
-    ``PCN`` whose step size ``beta`` is adapted by a Robbins-Monro recursion on its logit
-    (new 2026-09-20, recommendation 6 of `16` §5; prototype `RESULTS_PROTO.md` §1 "P6", §7),
+    ``PCN`` whose step size ``beta`` is adapted by a Robbins-Monro recursion on its logit,
     per ``adapt()`` call::
 
         for alpha in alphas:
@@ -936,27 +903,23 @@ class PCN_adaptive(PCN):
         beta         = sigmoid(logit_beta)
 
     Adapting the logit keeps ``beta`` in ``(0, 1)`` by construction, so no clipping is needed.
-    Target 0.234 (not 0.5) is what the prototype measured: it recovers 0.77-0.99 of the ESS of
-    the best fixed ``beta`` on every problem and beats target 0.5 by 1.03-2.14x, while the
-    optimal ``beta`` spans 0.1-0.8 across problems, i.e. a fixed default cannot serve them all.
+    The default target is 0.234.
 
-    ``alphas`` as in ``GaussRandomWalk_adaptive`` (S6, 2026-10-10): in an MH stage the outer
-    acceptance probability (bit for bit the recursion before S6), in a DAMH stage the K per-step
-    acceptance probabilities of the sub-chain, which are this proposal's own; the outer DAMH
-    acceptance is reported, not targeted. ``n`` (outer iterations) keys the ``adaptation_stats``
-    rows, whose ``mean_acceptance_probability`` is the mean of the period's ``alphas``.
+    ``alphas`` as in ``GaussRandomWalk_adaptive``: in an MH stage the outer acceptance
+    probability, in a DAMH stage the K per-step acceptance probabilities of the sub-chain, which
+    are this proposal's own; the outer DAMH acceptance is reported, not targeted. ``n`` (outer
+    iterations) keys the ``adaptation_stats`` rows, whose ``mean_acceptance_probability`` is the
+    mean of the period's ``alphas``.
 
-    Deferred adaptation (2026-10-23, paper §6.5): ``beta`` changes only at
+    Deferred adaptation (experimental): ``beta`` changes only at
     ``apply_pending_adaptation``, which makes ONE step ``logit_beta += j**(-0.7) * (mean alpha -
     target_rate)``, ``j`` counting installations.
     """
 
     adaptation_stats_header = ["n", "mean_acceptance_probability", "beta"]
 
-    #: deferred adaptation (2026-10-23, paper §6.5): ``True`` = ``adapt()`` only gathers the
-    #: acceptance probabilities; ``apply_pending_adaptation`` makes ONE Robbins-Monro step
-    #: ``logit_beta += j**(-0.7) * (mean alpha - target_rate)`` (``j = _deferred_index`` counts
-    #: installations) and installs the live ``beta``
+    #: deferred adaptation: ``True`` = ``adapt()`` only gathers the acceptance probabilities;
+    #: ``apply_pending_adaptation`` makes the Robbins-Monro step and installs the live ``beta``
     _deferred_adaptation: bool = False
 
     def __init__(self, no_parameters: int, beta: float, prior_mean: npt.NDArray,
@@ -980,7 +943,7 @@ class PCN_adaptive(PCN):
               current_sample: npt.NDArray,
               subchain_log_acceptance_probabilities: list[float] | None = None) -> None:
         if self._deferred_adaptation:
-            # deferred (2026-10-23): gather only; the logit steps once per installation
+            # deferred: gather only; the logit steps once per installation
             for alpha in _own_acceptance_probabilities(log_acceptance_probability,
                                                        subchain_log_acceptance_probabilities):
                 self._gather_deferred_alpha(alpha)
@@ -995,7 +958,7 @@ class PCN_adaptive(PCN):
                 self._period_alpha_count += 1
         self.n += 1
         if self._deferred_adaptation:
-            recursion_beta = self._beta_from_logit()  # recorded, not installed (2026-10-23)
+            recursion_beta = self._beta_from_logit()  # recorded, not installed
         else:
             self._set_beta_from_logit()
             recursion_beta = self.beta
@@ -1015,7 +978,7 @@ class PCN_adaptive(PCN):
     def _set_beta_from_logit(self) -> None:
         self.beta = self._beta_from_logit()
 
-    # -- deferred adaptation (2026-10-23, paper §6.5) -----------------------------------
+    # -- deferred adaptation -------------------------------------------------------------
     def set_deferred_adaptation(self, deferred: bool) -> None:
         """See ``Proposal.set_deferred_adaptation``. The live parameter is ``beta``; the
         recursion is ``logit_beta`` (``adapted_state``, ``set_pooled_state``, ``carry_over`` and
@@ -1029,7 +992,7 @@ class PCN_adaptive(PCN):
     def apply_pending_adaptation(self) -> bool:
         """One Robbins-Monro step of ``logit_beta`` on the mean acceptance probability gathered
         since the last installation (if any), then ``beta = sigmoid(logit_beta)`` (deferred mode
-        only, 2026-10-23, paper §6.5); ``True`` iff ``beta`` changed."""
+        only); ``True`` iff ``beta`` changed."""
         if not self._deferred_adaptation:
             return False
         mean_alpha = self._take_deferred_mean_alpha()
@@ -1051,18 +1014,18 @@ class PCN_adaptive(PCN):
             raise ValueError(f"expected adapted-state rows of length 2, got {states.shape}")
         self.logit_beta = float(states[:, 1].mean())
         self._set_beta_from_logit()
-        self._take_deferred_mean_alpha()  # stage over: gathered acceptances dropped (2026-10-23)
+        self._take_deferred_mean_alpha()  # stage over: gathered acceptances dropped
 
     def carry_over(self) -> dict:
         if self._deferred_adaptation:
-            beta = self._beta_from_logit()  # the recursion's value (2026-10-23)
+            beta = self._beta_from_logit()  # the recursion's value
         else:
             beta = self.beta
         if self.generalized:
-            # 2026-11-24: a generalized pCN's beta means something else than a plain one's: own key,
+            # a generalized pCN's beta means something else than a plain one's: own key,
             # with the fingerprint of its reference_cov (handed on only to a stage with the same matrix)
             return {"beta_generalized": beta, "beta_generalized_reference": self.reference_cov_fingerprint}
-        return {"beta": beta}  # key = PCN.beta (2026-09-21)
+        return {"beta": beta}  # key = PCN.beta
 
     def adapted_summary(self) -> dict:
         """Diagnostic-only snapshot (see ``Proposal.adapted_summary``)."""
@@ -1075,7 +1038,7 @@ class PCN_adaptive(PCN):
 
 #: upper bound on ``num_steps`` derived from ``Hamiltonian(integration_time=T)``: a dual averaging
 #: that transiently drives the step very small would otherwise make one proposal cost
-#: ``T / step_size`` gradient evaluations without bound (C1 safety cap, 2026-10-11)
+#: ``T / step_size`` gradient evaluations without bound
 INTEGRATION_TIME_MAX_STEPS = 1000
 
 
@@ -1111,47 +1074,45 @@ class Hamiltonian(Proposal):
                  max_num_steps=INTEGRATION_TIME_MAX_STEPS, tempered_fraction=0.0, tempered_beta=1.0, likelihood_weight=1.0) -> None:
         """
         Hamiltonian proposal with leapfrog integrator for Hamiltonian dynamics.
+        The gradients of the log-likelihood and of the log-prior are set with ``set_gradient_functions``.
 
         Parameters:
             no_parameters: number of parameters
-            log_likelihood_gradient: callable — gradient of log-likelihood
-            log_prior_gradient: callable — gradient of log-prior
             sd_or_cov: the MASS matrix ``M``: a scalar or a vector (``M = diag(value^2)``) or a
                 full symmetric positive-definite matrix (``M`` itself); momenta ``p ~ N(0, M)``,
                 kinetic energy ``0.5 p^T M^-1 p``
             step_size: float — leapfrog step size
             num_steps: int — number of leapfrog steps (``None`` with ``integration_time``)
             seed: random seed for reproducibility
-            integration_time: trajectory length ``T`` in time (C1, 2026-10-11), alternative to
+            integration_time: trajectory length ``T`` in time, alternative to
                 ``num_steps``: ``num_steps = max(1, round(T / step_size))`` (at most
                 ``max_num_steps``), recomputed by every ``set_step_size``, so the
                 trajectory length stays ``T`` while a dual averaging adapts the step.
-            integration_time_jitter: ``j`` in ``[0, 1)`` (C1b, 2026-10-11), only with
+            integration_time_jitter: ``j`` in ``[0, 1)``, only with
                 ``integration_time``: every trajectory draws ``u ~ Uniform(1 - j, 1 + j)`` from this
                 proposal's own generator (before its momentum) and integrates for
                 ``num_steps = max(1, round(T u / step_size))`` steps (same cap). ``j = 0``
-                (default) draws nothing: bit-identical to a proposal without the option. Valid:
-                the trajectory length is drawn independently of the state, so each fixed-length
-                trajectory is a reversible (volume-preserving, momentum-flip) proposal and the
-                mixture over lengths is reversible as well. Breaks the near-periodicity of a
+                (default) draws nothing. Valid: the trajectory length is drawn independently of
+                the state, so each fixed-length trajectory is a reversible (volume-preserving,
+                momentum-flip) proposal and the mixture over lengths is reversible as well. Breaks the near-periodicity of a
                 fixed ``T`` that makes HMC antithetic for some functionals (Neal 2011 §5.4.5).
             max_num_steps: cap on the ``num_steps`` derived from ``integration_time`` (also for
                 the jittered length): a positive int, default ``INTEGRATION_TIME_MAX_STEPS`` (1000),
                 or ``None`` for no cap. Only used with ``integration_time``; an explicit
                 ``num_steps`` is never capped. The first trajectory the cap shortens gives a
                 ``RuntimeWarning`` (once per proposal).
-            tempered_fraction, tempered_beta: tempered trajectory (C3, 2026-10-12, note 30): per
+            tempered_fraction, tempered_beta: tempered trajectory: per
                 trajectory of ``L`` steps, ``n_t = min(floor(f L), L // 2)`` and ``sqrt_alpha =
                 beta^(-1/(2 n_t))`` (``_tempering``); the momentum is multiplied by ``sqrt_alpha``
                 before each of the first ``n_t`` position updates and divided by it after each of
                 the last ``n_t``. Volume-preserving and reversible, so the acceptance is unchanged.
-                ``f = 0`` (default): no new statement runs, bit-identical to before. ``f > 0`` with
+                ``f = 0`` (default): untempered. ``f > 0`` with
                 ``n_t = 0`` (``L < 2``): untempered, counted in ``self.tempered_skipped``.
-            likelihood_weight: ``tau`` in ``[0, 1]`` (flattened likelihood, note 32 §1): every
+            likelihood_weight: ``tau`` in ``[0, 1]`` (flattened likelihood): every
                 momentum kick uses ``tau * grad log L`` (``_likelihood_force``); a kick by any
                 position-dependent force keeps the map volume-preserving and reversible, so the
                 exact-energy acceptance is unchanged. ``1.0`` (default): the gradient array itself
-                is used, no multiplication, bit-identical to before.
+                is used, no multiplication.
         """
         fraction, beta = float(tempered_fraction), float(tempered_beta)
         if not 0.0 <= fraction <= 0.5:
@@ -1238,7 +1199,7 @@ class Hamiltonian(Proposal):
 
     def set_step_size(self, step_size: float) -> None:
         """Install a new leapfrog step size; with ``integration_time`` set, ``num_steps`` follows
-        as ``max(1, round(T / step_size))`` (C1). Nothing else derived from the step is cached."""
+        as ``max(1, round(T / step_size))``. Nothing else derived from the step is cached."""
         self.step_size = float(step_size)
         if self.integration_time is not None:
             self.num_steps = self._steps_for_time(self.integration_time, self.step_size)
@@ -1255,7 +1216,7 @@ class Hamiltonian(Proposal):
 
     def propose_sample(self, current_sample: npt.NDArray) -> npt.NDArray:
         if self.integration_time_jitter > 0.0:
-            # C1b: a jittered trajectory length, drawn (before the momentum) only when j > 0;
+            # a jittered trajectory length, drawn (before the momentum) only when j > 0;
             # self.num_steps keeps the nominal T / step_size, the trajectory uses its own count
             u = self._generator.uniform(1.0 - self.integration_time_jitter, 1.0 + self.integration_time_jitter)
             nominal_num_steps = self.num_steps
@@ -1285,11 +1246,11 @@ class Hamiltonian(Proposal):
 
     @property
     def tempering_on(self) -> bool:
-        """True iff this proposal tempers its trajectories (``tempered_fraction > 0``, C3)."""
+        """True iff this proposal tempers its trajectories (``tempered_fraction > 0``)."""
         return self.tempered_fraction > 0.0
 
     def _tempering(self, num_steps: int) -> tuple[int, float]:
-        """``(n_t, sqrt_alpha)`` of one trajectory of ``num_steps`` steps (C3, note 30 §3):
+        """``(n_t, sqrt_alpha)`` of one trajectory of ``num_steps`` steps:
         ``n_t = min(floor(f L), L // 2)``, ``sqrt_alpha = beta^(-1/(2 n_t))`` (so the reached
         kinetic temperature ``alpha^n_t = 1/beta`` does not depend on ``L``). ``(0, 1.0)`` when
         off or when ``n_t = 0``; the latter, with tempering on, increments ``tempered_skipped``."""
@@ -1304,12 +1265,12 @@ class Hamiltonian(Proposal):
 
     @property
     def flattening_on(self) -> bool:
-        """True iff the kicks use a flattened likelihood (``likelihood_weight < 1``, note 32)."""
+        """True iff the kicks use a flattened likelihood (``likelihood_weight < 1``)."""
         return self.likelihood_weight < 1.0
 
     def _likelihood_force(self, q: npt.NDArray) -> npt.NDArray:
         """Likelihood part of the kick at ``q``: ``grad log L(q)`` itself when ``likelihood_weight
-        == 1`` (no multiplication, bit-identical), else ``likelihood_weight * grad log L(q)``."""
+        == 1`` (no multiplication), else ``likelihood_weight * grad log L(q)``."""
         if self.likelihood_weight == 1.0:
             return self.log_likelihood_gradient(q)
         return self.likelihood_weight * self.log_likelihood_gradient(q)
@@ -1326,14 +1287,13 @@ class Hamiltonian(Proposal):
             q: ndarray — final position
             p_end: ndarray — final momentum (after momentum flip)
 
-        Divergent trajectories (2026-09-20): as soon as ``q`` or ``p`` stops being finite the
+        Divergent trajectories: as soon as ``q`` or ``p`` stops being finite the
         integration is abandoned and the non-finite ``q`` is returned, so the remaining
         surrogate-gradient evaluations are saved and the algorithm rejects the proposal without
         calling the full model (``AlgorithmBase._reject_nonfinite_proposal``). The checks read
-        the state but never modify it, so a finite trajectory is bit-identical to the version
-        without them.
+        the state but never modify it.
         """
-        n_t, sqrt_alpha = self._tempering(self.num_steps)  # C3: (0, 1.0) = untempered, nothing below runs
+        n_t, sqrt_alpha = self._tempering(self.num_steps)  # (0, 1.0) = untempered, nothing below runs
         q = q0.copy()
         p = p0_start.copy()
         p = p - 0.5 * self.step_size * (self._likelihood_force(q) + self.log_prior_gradient(q))  # half step for momentum
@@ -1341,10 +1301,10 @@ class Hamiltonian(Proposal):
             return q, -p
         for i in range(self.num_steps):
             if i < n_t:
-                p = p * sqrt_alpha  # C3 heating, before the position update
+                p = p * sqrt_alpha  # heating, before the position update
             q = q + self.step_size * self.M_inv @ p  # full step for position
             if i >= self.num_steps - n_t:
-                p = p / sqrt_alpha  # C3 cooling, after the position update
+                p = p / sqrt_alpha  # cooling, after the position update
             if not _is_finite(q):
                 return q, -p
             if i < self.num_steps - 1:
@@ -1363,14 +1323,9 @@ class HamiltonianInfinite(Hamiltonian):
     or the full matrix passed as ``sd_or_cov``), so that only the likelihood gradient is
     integrated numerically (the "dimension_robust" splitting integrator).
 
-    ``sd_or_cov`` is permanently the MASS matrix, not the prior covariance (decision 8,
-    `library_notes/09_improvement_plan.md` §3 — kept, not reinterpreted: the rotation's
-    angle depends only on the product mass*prior_covariance, so it cannot be told apart
-    from a prior-covariance parametrisation without also changing the mixing amplitudes,
-    which the harmonic-oscillator flow fixes). The rotation preserves
-    ``0.5*q@q + 0.5*p@M_inv@p`` EXACTLY for any positive-definite mass ``M`` (verified
-    2026-09-18, not only for ``sd_or_cov == 1`` as an earlier version of this docstring
-    and its test claimed) -- but it is prior-preserving (i.e. it makes the proposal
+    ``sd_or_cov`` is the MASS matrix, not the prior covariance. The rotation preserves
+    ``0.5*q@q + 0.5*p@M_inv@p`` EXACTLY for any positive-definite mass ``M`` -- but it is
+    prior-preserving (i.e. it makes the proposal
     exactly reversible w.r.t. an N(0,I) target with no extra prior-ratio correction) only
     when the INTERNAL prior actually is N(0, I). That holds for every prior class this
     library ships with an internal-space design (`PriorIndependentComponents`); a
@@ -1416,11 +1371,10 @@ class HamiltonianInfinite(Hamiltonian):
             q: ndarray — final position
             p_end: ndarray — final velocity (after velocity flip)
 
-        Divergent trajectories are abandoned as in ``Hamiltonian._leapfrog`` (2026-09-20); the
-        checks do not touch the state, so a finite trajectory is bit-identical to the version
-        without them.
+        Divergent trajectories are abandoned as in ``Hamiltonian._leapfrog``; the checks do not
+        touch the state.
         """
-        n_t, sqrt_alpha = self._tempering(self.num_steps)  # C3: (0, 1.0) = untempered, nothing below runs
+        n_t, sqrt_alpha = self._tempering(self.num_steps)  # (0, 1.0) = untempered, nothing below runs
         q = q0.copy()
         p = p0_start.copy()
         p = p - 0.5 * self.step_size * self._likelihood_force(q)  # half step for momentum
@@ -1428,10 +1382,10 @@ class HamiltonianInfinite(Hamiltonian):
             return q, -p
         for i in range(self.num_steps):
             if i < n_t:
-                p = p * sqrt_alpha  # C3 heating, before the flow
+                p = p * sqrt_alpha  # heating, before the flow
             q, p = self._apply_prior_kinetic_flow(q, p)
             if i >= self.num_steps - n_t:
-                p = p / sqrt_alpha  # C3 cooling, after the flow
+                p = p / sqrt_alpha  # cooling, after the flow
             if not (_is_finite(q) and _is_finite(p)):
                 return q, -p
             if i < self.num_steps - 1:
@@ -1453,8 +1407,7 @@ _DUAL_AVERAGING_LOG_STEP_CLIP = 50.0
 class _DualAveragingStepSize:
     """
     Dual-averaging adaptation of the leapfrog ``step_size`` (Hoffman & Gelman 2014, *The
-    No-U-Turn Sampler*, JMLR 15, Algorithm 5 / §3.2.1), mixed into the Hamiltonian proposals
-    (new 2026-09-20, recommendation 4 of `16` §5; prototype `RESULTS_PROTO.md` §5).
+    No-U-Turn Sampler*, JMLR 15, Algorithm 5 / §3.2.1), mixed into the Hamiltonian proposals.
 
     Per update::
 
@@ -1466,9 +1419,8 @@ class _DualAveragingStepSize:
         log_eps_bar  = eta*log_eps + (1-eta)*log_eps_bar   # the averaged, frozen step size
 
     with ``mu = log(10*step_size_0)``, ``gamma = 0.05``, ``t0 = 10``, ``kappa = 0.75`` and
-    ``delta = target_rate`` defaulting to **0.8** (not Beskos et al.'s 0.65: at 0.65 the
-    prototype overshot by ~2x into the ``eps*L ~ 2*pi`` resonance when the mass was
-    well-conditioned, `RESULTS_PROTO.md` §5.2).
+    ``delta = target_rate`` defaulting to **0.8** (a lower target such as Beskos et al.'s 0.65
+    can push ``eps*L`` towards the ``2*pi`` resonance when the mass is well-conditioned).
 
     The first few updates deliberately push the step size UP (``mu = log(10*step_size_0)``), which
     can send an early leapfrog trajectory off to non-finite positions; that is harmless, because a
@@ -1478,11 +1430,11 @@ class _DualAveragingStepSize:
 
     In a DAMH stage one update is done per **sub-chain** step, on the sub-chain's own acceptance
     probability against the surrogate posterior: the leapfrog integrates the SURROGATE gradient
-    field, so that is the Hamiltonian whose energy error the step size controls, and the outer
-    DAMH acceptance is flat over a 20x step range and therefore uninformative (`16` §5 item 4,
-    `15` §2.7). In an MH stage the single outer acceptance probability is used.
+    field, so that is the Hamiltonian whose energy error the step size controls; the outer
+    DAMH acceptance hardly depends on the step and is uninformative. In an MH stage the single
+    outer acceptance probability is used.
 
-    The mass (``sd_or_cov``) is NOT adapted (C1: it is fixed within a stage; ``mass="covariance"``
+    The mass (``sd_or_cov``) is NOT adapted (it is fixed within a stage; ``mass="covariance"``
     resolves it at stage start from the chain's posterior statistics). ``num_steps`` is fixed,
     unless the proposal was built with ``integration_time=T``: then ``set_step_size`` sets
     ``num_steps = max(1, round(T / step_size))`` with every new step, and the adaptation trace
@@ -1492,17 +1444,17 @@ class _DualAveragingStepSize:
     (``step_size / sqrt(mass eigenvalue)``) on every call, so the integrator can never run with
     a stale angle. ``set_step_size`` is the single place that changes it.
 
-    Carried across stages (C1, 2026-10-11): ``carry_over()`` hands on, besides the frozen
+    Carried across stages: ``carry_over()`` hands on, besides the frozen
     ``step_size = exp(log_eps_bar)``, the recursion state ``dual_averaging = [m, H_bar,
     log_eps_bar, mu]`` (each averaged over the ranks) and the stage's mass matrix
     ``hamiltonian_mass``. A following adaptive Hamiltonian stage with ``step_size=None`` whose
-    resolved mass is close to the carried one (C1b, 2026-10-11: relative spectral-norm change
+    resolved mass is close to the carried one (relative spectral-norm change
     ``r <= DA_CONTINUE_MASS_TOLERANCE``) CONTINUES the recursion (:meth:`continue_recursion`: no
     restart at ``mu = log(10 eps0)``); after a larger change it starts a fresh recursion
     (:meth:`restart_recursion`) from the carried step size rescaled to the new mass, with the small
     restart offset ``DA_RESTART_FACTOR`` (``proposal_builder``).
 
-    Deferred adaptation (2026-10-23, paper §6.5): ``adapt()`` only gathers the acceptance
+    Deferred adaptation (experimental): ``adapt()`` only gathers the acceptance
     probabilities and ``apply_pending_adaptation`` makes ONE update on their mean, so ``m`` (and
     the gain ``m**(-kappa)``, the ``sqrt(m)`` factor) counts installations.
     """
@@ -1510,10 +1462,9 @@ class _DualAveragingStepSize:
     adaptation_stats_header = ["m", "mean_acceptance_probability", "log_step_size",
                               "log_step_size_bar"]
 
-    #: deferred adaptation (2026-10-23, paper §6.5): ``True`` = ``adapt()`` only gathers the
-    #: acceptance probabilities; ``apply_pending_adaptation`` makes ONE ``_dual_averaging_update``
-    #: on their mean (so ``m`` counts installations) and thereby installs the live ``step_size``
-    #: (and ``num_steps`` derived from it with ``integration_time``)
+    #: deferred adaptation: ``True`` = ``adapt()`` only gathers the acceptance probabilities;
+    #: ``apply_pending_adaptation`` makes ONE ``_dual_averaging_update`` on their mean (so ``m``
+    #: counts installations) and thereby installs the live ``step_size`` (and ``num_steps``)
     _deferred_adaptation: bool = False
 
     def __init__(self, *args, target_rate: float = 0.8, gamma: float = 0.05, t0: float = 10.0,
@@ -1536,11 +1487,11 @@ class _DualAveragingStepSize:
         self.adaptation_stats_rows: list[tuple] = []
         self._pooled_recursion: list[float] | None = None
         if getattr(self, "integration_time", None) is not None:
-            # appended column, only for an integration-time proposal (existing traces unchanged)
+            # appended column, only for an integration-time proposal
             self.adaptation_stats_header = list(type(self).adaptation_stats_header) + ["num_steps"]
 
     def continue_recursion(self, state) -> None:
-        """Resume the recursion from a carried ``[m, H_bar, log_eps_bar, mu]`` (C1); the live
+        """Resume the recursion from a carried ``[m, H_bar, log_eps_bar, mu]``; the live
         step size stays the one the proposal was built with (the carried ``exp(log_eps_bar)``)."""
         m, H_bar, log_eps_bar, mu = (float(value) for value in np.asarray(state, dtype=float).ravel())
         self.m = int(round(m))
@@ -1550,7 +1501,7 @@ class _DualAveragingStepSize:
 
     def restart_recursion(self, step_size: float, restart_factor: float) -> None:
         """Start a FRESH recursion from ``step_size`` with the restart offset ``mu =
-        log(restart_factor * step_size)`` (C1b: after a large mass change the builder passes the
+        log(restart_factor * step_size)`` (after a large mass change the builder passes the
         carried step rescaled to the new mass and ``DA_RESTART_FACTOR = 2`` instead of the
         default 10); ``m = 0``, ``H_bar = 0``, ``log_eps_bar = log(step_size)``."""
         step_size = float(step_size)
@@ -1570,7 +1521,7 @@ class _DualAveragingStepSize:
         else:
             log_probabilities = list(subchain_log_acceptance_probabilities)
         if self._deferred_adaptation:
-            # deferred (2026-10-23): gather only; one update per installation
+            # deferred: gather only; one update per installation
             for log_probability in log_probabilities:
                 self._gather_deferred_alpha(acceptance_probability(log_probability))
             return
@@ -1607,7 +1558,7 @@ class _DualAveragingStepSize:
 
         ``m``/``H_bar``/``mu`` stay this chain's own (the stage is over); their averages over the
         chains, with the averaged ``log_eps_bar``, are what ``carry_over()["dual_averaging"]``
-        hands to a following stage that continues the recursion (C1).
+        hands to a following stage that continues the recursion.
         """
         states = np.atleast_2d(np.asarray(states, dtype=float))
         if states.shape[1] != 4:
@@ -1616,9 +1567,9 @@ class _DualAveragingStepSize:
         self._pooled_recursion = [float(value) for value in states.mean(axis=0)]
         self._pooled_recursion[2] = self.log_eps_bar
         self.set_step_size(np.exp(self.log_eps_bar))
-        self._take_deferred_mean_alpha()  # stage over: gathered acceptances dropped (2026-10-23)
+        self._take_deferred_mean_alpha()  # stage over: gathered acceptances dropped
 
-    # -- deferred adaptation (2026-10-23, paper §6.5) -----------------------------------
+    # -- deferred adaptation -------------------------------------------------------------
     def set_deferred_adaptation(self, deferred: bool) -> None:
         """See ``Proposal.set_deferred_adaptation``. The live parameters are ``step_size`` and,
         with ``integration_time``, ``num_steps``; the recursion (``m``, ``H_bar``,
@@ -1634,7 +1585,7 @@ class _DualAveragingStepSize:
 
     def apply_pending_adaptation(self) -> bool:
         """ONE ``_dual_averaging_update`` on the mean acceptance probability gathered since the
-        last installation, which sets the live step (deferred mode only, 2026-10-23, paper §6.5);
+        last installation, which sets the live step (deferred mode only);
         ``False`` without any gathered acceptance, else ``True`` iff the step size or
         ``num_steps`` changed."""
         if not self._deferred_adaptation:
@@ -1647,7 +1598,7 @@ class _DualAveragingStepSize:
         return bool((self.step_size, self.num_steps) != previous)  # type: ignore[attr-defined]
 
     def carry_over(self) -> dict:
-        """``step_size`` (key = ``Hamiltonian.step_size``, 2026-09-21), plus (C1) the recursion
+        """``step_size`` (key = ``Hamiltonian.step_size``), plus the recursion
         state ``dual_averaging = [m, H_bar, log_eps_bar, mu]`` and the stage's mass matrix
         ``hamiltonian_mass`` (see the class docstring)."""
         recursion = self._pooled_recursion
@@ -1682,27 +1633,20 @@ class BlockProposal(Proposal):
     functions so that each Hamiltonian-family sub-proposal only sees its own group's
     slice of the full gradient.
 
-    Gradient evaluation point (WS7, 2026-09-18): the wrapped gradient functions build the
-    full argument by putting the sub-proposal's trial coordinates into the active group and
-    the CURRENT SAMPLE's coordinates (tracked in ``self.current_sample``, updated by
-    ``propose_sample``) into the inactive groups. Before this change the inactive groups were
-    zero-filled, which evaluates the gradient at a point the chain is not at unless the model
-    is separable (e.g. linear in each group). This was never a correctness bug -- any gradient
-    field yields a valid reversible HMC proposal, and the acceptance ratio uses the exact model
-    -- but it degraded the leapfrog trajectory for nonlinear models. For a genuinely separable
-    model the two versions agree exactly (the inactive coordinates do not enter the active
-    group's gradient components at all), so only nonlinear/coupled models see a different
-    sample stream.
+    Gradient evaluation point: the wrapped gradient functions build the full argument by
+    putting the sub-proposal's trial coordinates into the active group and the CURRENT
+    SAMPLE's coordinates (tracked in ``self.current_sample``, updated by ``propose_sample``)
+    into the inactive groups. (Any gradient field yields a valid reversible HMC proposal; this
+    choice only makes the trajectory follow the model where the chain actually is.)
 
-    Sub-proposal seeding (G5, 2026-09-17): the sub-proposals in ``list_of_proposals`` are
+    Sub-proposal seeding: the sub-proposals in ``list_of_proposals`` are
     re-seeded in ``__init__`` from this block's own ``seed`` via ``subproposal_seed``, so the
     seeds they were constructed with in the ``Stage`` are IGNORED. Because ``build_proposal``
-    passes a per-rank, per-stage seed, every MPI chain now runs an independent sub-proposal
-    stream (before G5 all chains shared one, finding 1.9) and a sub-proposal object reused
-    across stages is re-seeded at the start of each stage instead of continuing the previous
-    stage's stream (finding A13).
+    passes a per-rank, per-stage seed, every MPI chain runs an independent sub-proposal
+    stream and a sub-proposal object reused across stages is re-seeded at the start of each
+    stage instead of continuing the previous stage's stream.
 
-    Mixture and adaptation (C2, 2026-10-12, note 25 decision D8): the same class implements the
+    Mixture and adaptation: the same class implements the
     ``Mixture`` spec -- every group is ``list(range(no_parameters))`` and ``is_mixture=True`` --
     and its sub-proposals ("components") may adapt, in both uses:
 
@@ -1720,8 +1664,8 @@ class BlockProposal(Proposal):
       component; its index is ``resolution["adaptive_stats_component"]`` (with a
       ``RuntimeWarning`` when more than one component adapts, since the others are not traced).
 
-    A block or mixture with no adaptive component behaves exactly as before C2 (``adapt`` reaches
-    only the components' no-op, no ``resolution`` attribute is set).
+    In a block or mixture with no adaptive component, ``adapt`` reaches only the components'
+    no-op and no ``resolution`` attribute is set.
     """
 
     def __init__(self, no_parameters: int, list_of_proposals: list[Proposal], list_of_groups: list[list[int]], seed: int = 0, group_probabilities: list[float] | None = None,
@@ -1736,7 +1680,7 @@ class BlockProposal(Proposal):
                 seeds (see the class docstring and ``subproposal_seed``), overriding whatever
                 seed each sub-proposal was constructed with.
             is_mixture: ``True`` for the ``Mixture`` spec (every group covers all parameters):
-                ``carry_over()`` then hands on the adaptive components' values (C2).
+                ``carry_over()`` then hands on the adaptive components' values.
         """
         super().__init__()
         self.list_of_proposals = list_of_proposals
@@ -1753,10 +1697,9 @@ class BlockProposal(Proposal):
         self.needs_gradients = any(proposal.needs_gradients for proposal in list_of_proposals)
         # Full current state of the chain, kept up to date by propose_sample and used by the
         # wrapped gradient functions to fill in the coordinates of the groups that are NOT
-        # being updated (WS7). Zeros until the first propose_sample call, which reproduces the
-        # pre-WS7 behaviour for a gradient evaluated before the chain ever moved.
+        # being updated. Zeros until the first propose_sample call.
         self.current_sample = np.zeros(no_parameters)
-        # C2: adaptive components = those with an adapted_state(); their state lengths are fixed
+        # adaptive components = those with an adapted_state(); their state lengths are fixed
         # per component, so the concatenated vector has the same length on every rank (Allgather)
         self.is_mixture = bool(is_mixture)
         self._adaptive_components = [k for k, proposal in enumerate(list_of_proposals)
@@ -1781,12 +1724,12 @@ class BlockProposal(Proposal):
                 self.resolution = {**getattr(self, "resolution", {}), **records}
 
     def _reseed_subproposals(self, seed: int) -> None:
-        """Give every sub-proposal its own deterministic stream derived from ``seed`` (G5)."""
+        """Give every sub-proposal its own deterministic stream derived from ``seed``."""
         for index, proposal in enumerate(self.list_of_proposals):
             proposal.reseed(subproposal_seed(seed, index))
 
     def reseed(self, seed: int) -> None:
-        """Re-seed this block's group-choice generator AND every sub-proposal (G5)."""
+        """Re-seed this block's group-choice generator AND every sub-proposal."""
         super().reseed(seed)
         self._reseed_subproposals(seed)
 
@@ -1799,7 +1742,7 @@ class BlockProposal(Proposal):
         proposal = self.list_of_proposals[self.group_index]
         # Remember the full current state BEFORE the sub-proposal runs: a Hamiltonian
         # sub-proposal evaluates the wrapped gradient functions inside its leapfrog
-        # integrator, and those need the inactive groups' current coordinates (WS7).
+        # integrator, and those need the inactive groups' current coordinates.
         self.current_sample = np.asarray(current_sample, dtype=float).copy()
         # Propose new values for the selected group:
         proposed_sample = current_sample.copy()
@@ -1818,11 +1761,9 @@ class BlockProposal(Proposal):
         Full parameter vector at which a group's gradient contribution is evaluated.
 
         The active ``group`` gets the sub-proposal's trial coordinates ``x``, every other
-        group gets the chain's CURRENT value (``self.current_sample``, WS7) instead of the
-        zeros used before. A group's sub-proposal only ever sees ``[group]`` of the result,
-        so for a separable model the inactive coordinates cancel out and this is bit-identical
-        to the old zero-filled version; for a coupled model it is the gradient at the point
-        the chain actually occupies.
+        group gets the chain's CURRENT value (``self.current_sample``). A group's sub-proposal
+        only ever sees ``[group]`` of the result; for a coupled model it is the gradient at the
+        point the chain actually occupies.
         """
         full_argument = self.current_sample.copy()
         full_argument[group] = x
@@ -1839,7 +1780,7 @@ class BlockProposal(Proposal):
                     return log_prior_gradient_function(self._full_gradient_argument(x, group))[group]
                 proposal.set_gradient_functions(group_log_likelihood_gradient_function, group_log_prior_gradient_function)
 
-    # -- adaptation (C2, 2026-10-12) ------------------------------------------------------
+    # -- adaptation ----------------------------------------------------------------------
     def adapt(self, proposed_sample: npt.NDArray, log_acceptance_probability: float,
               current_sample: npt.NDArray,
               subchain_log_acceptance_probabilities: list[float] | None = None) -> None:
@@ -1887,7 +1828,7 @@ class BlockProposal(Proposal):
         return merged
 
     def set_deferred_adaptation(self, deferred: bool) -> None:
-        """Forward to every component (2026-10-23, paper §6.5)."""
+        """Forward to every component."""
         for proposal in self.list_of_proposals:
             proposal.set_deferred_adaptation(deferred)
 
@@ -1906,17 +1847,17 @@ class BlockProposal(Proposal):
 
     @property
     def tempering_on(self) -> bool:
-        """True iff a component tempers its trajectories (C3)."""
+        """True iff a component tempers its trajectories."""
         return any(bool(getattr(proposal, "tempering_on", False)) for proposal in self.list_of_proposals)
 
     @property
     def flattening_on(self) -> bool:
-        """True iff a component flattens its likelihood (``likelihood_weight < 1``, note 32)."""
+        """True iff a component flattens its likelihood (``likelihood_weight < 1``)."""
         return any(bool(getattr(proposal, "flattening_on", False)) for proposal in self.list_of_proposals)
 
     @property
     def tempered_skipped(self) -> int:
-        """Sum of the components' ``tempered_skipped`` counters (C3; 0 if no component has one)."""
+        """Sum of the components' ``tempered_skipped`` counters (0 if no component has one)."""
         return sum(int(getattr(proposal, "tempered_skipped", 0)) for proposal in self.list_of_proposals)
 
     @property

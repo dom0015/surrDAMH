@@ -403,7 +403,7 @@ def test_5_selection_errors(tmp_path):
     old = {"format": 1, "lineage": [root],
           "stages": [{"name": "alg0000_MH", "include": [0, 0], "burn_in": [0, 0]}]}
     _write_selection(root, old)
-    with pytest.raises(ValueError, match=r"layout changed on 2026-10-09.*delete"):
+    with pytest.raises(ValueError, match=r"has an old layout.*delete"):
         pp.Samples(2, root, selection=selection_path(root))
 
 

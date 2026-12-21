@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-Created on Wed Jan 22 10:00:23 2020
-
-@author: simona
-"""
+"""Example solvers for the toy examples."""
 
 import time
 
@@ -184,8 +180,8 @@ class LinearGaussianSolver(Solver):
     Linear forward model, no_parameters = 2, no_observations = 2.
     observation = A @ parameters, with a fixed A = [[1, 0.5], [0, 1]].
     Genuinely linear (not just piecewise/approximately), so with a Gaussian prior and
-    additive Gaussian noise the posterior has a closed form -- useful as the canonical
-    "does the sampler reproduce the right answer" toy problem (see tests/conftest.py).
+    additive Gaussian noise the posterior has a closed form -- useful as a
+    toy problem to check that the sampler reproduces the right answer.
     """
 
     def __init__(self, solver_id=0, output_dir=None):

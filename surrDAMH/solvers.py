@@ -86,9 +86,8 @@ class Solver:
     def output_dir(self) -> str | None:
         """
         Directory this solver may write to, or ``None`` if none was given. The directory is
-        created on the first read (2026-09-22), not when the solver is constructed: the library
-        hands every spawned or per-rank solver its own ``solver_output/rank<k>/`` path, and a
-        solver that never writes should not leave an empty directory behind.
+        created on the first read, not when the solver is constructed, so a solver that never
+        writes leaves no empty directory behind.
         """
         path = getattr(self, "_output_dir", None)
         if path is not None and not getattr(self, "_output_dir_created", False):
@@ -149,7 +148,7 @@ class Solver:
 
 def check_observations_shape(observations, no_observations: int, solver_name: str) -> None:
     """
-    C3 (2026-10-08): raise ``ValueError`` unless ``observations`` has shape
+    Raise ``ValueError`` unless ``observations`` has shape
     ``(no_observations,)``, the ``Solver.get_observations`` contract. Called on the first
     successful evaluation of a stage (sampler) or of a spawned solver child.
     """
@@ -165,10 +164,9 @@ def get_solver_from_spec(solver_spec: SolverSpec, solver_id: int = 0, solver_out
     Import ``solver_spec.solver_module_path`` and instantiate ``solver_class_name`` from it.
 
     The module path is made absolute here as well as in ``SolverSpec.__post_init__``, which
-    covers a spec built without running ``__post_init__``. Note that this last resort
-    resolves against the *importing* process's working directory: in a spawned solver child
-    that is not guaranteed to be the launching one (finding M18), which is why the
-    authoritative resolution happens on the launching rank.
+    covers a spec built without running ``__post_init__``. This last resort resolves against
+    the *importing* process's working directory, which in a spawned solver child need not be
+    the launching one; the authoritative resolution happens on the launching rank.
 
     Raises:
         ModuleNotFoundError: the solver module (or its constructor) imports a module that is

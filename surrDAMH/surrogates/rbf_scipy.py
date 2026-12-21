@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-Created on Wed Jan 22 10:15:50 2020
-
-@author: simona
-"""
+"""RBF interpolation surrogate: ``RBFInterpolationUpdater`` and its evaluator."""
 
 import time
 import warnings
@@ -33,7 +29,7 @@ def deduplicate_snapshots(par: npt.NDArray, obs: npt.NDArray,
     DAMH re-sends the *current* chain state as a snapshot whenever the chain stays where it
     is (with an updated multiplicity), so bit-identical duplicate rows are the normal case,
     not an edge case -- and an RBF interpolation matrix with two identical centres is exactly
-    singular (finding 3.3).
+    singular.
 
     Args:
         par: ``(n, no_parameters)`` snapshot parameters.
@@ -48,8 +44,7 @@ def deduplicate_snapshots(par: npt.NDArray, obs: npt.NDArray,
 
     Returns:
         ``(par, obs)`` in first-appearance order. The **input arrays are returned unchanged
-        (same objects) when there is nothing to collapse**, so the fit of a duplicate-free
-        dataset is bit-identical to the pre-de-duplication code.
+        (same objects) when there is nothing to collapse**.
 
     Observations of a group are averaged rather than "first one wins": for DAMH's exact
     resends they are identical, so averaging is a no-op there, and for a general caller whose
@@ -107,16 +102,14 @@ RBFKernel = Literal["linear", "thin_plate_spline", "cubic", "quintic", "multiqua
                     "inverse_multiquadric", "inverse_quadratic", "gaussian"]
 
 
-# Maintainer notes (moved out of the class docstring on 2026-09-22):
+# Maintainer notes:
 # - get_evaluator() refits from scratch on the full accumulated dataset every call. Duplicate
 #   snapshot locations -- which DAMH produces routinely -- are collapsed before the fit
-#   (deduplicate_snapshots) instead of being handed to RBFInterpolator, where they made the
-#   interpolation matrix exactly singular. The old fallback (refit on par stacked with par+1,
-#   par+2, ... carrying the SAME observations, kernel="linear") imposed the false constraint
-#   f(x) = f(x + k*1) and is gone; a small-smoothing retry ladder (SMOOTHING_LADDER) remains for
-#   the residual near-duplicate case.
-# - max_neighbors (finding 3.3): while the de-duplicated snapshot count is <= max_neighbors the
-#   fit is the GLOBAL one (neighbors=None), bit-identical to the pre-cap behaviour; above it,
+#   (deduplicate_snapshots) instead of being handed to RBFInterpolator, where they make the
+#   interpolation matrix exactly singular. A small-smoothing retry ladder (SMOOTHING_LADDER)
+#   handles the residual near-duplicate case.
+# - max_neighbors: while the de-duplicated snapshot count is <= max_neighbors the
+#   fit is the GLOBAL one (neighbors=None); above it,
 #   scipy switches to a local fit over the max_neighbors nearest centres, replacing one dense
 #   O(N^3)/O(N^2) solve by many small ones. 50 is a practical compromise: far more centres than
 #   the polynomial part needs in this library's parameter dimensions, while 50x50 solves stay
@@ -211,9 +204,8 @@ class RBFInterpolationUpdater(Updater):  # initiated by COLLECTOR
         After de-duplication a singular matrix needs two *distinct* but numerically
         indistinguishable centres, i.e. a rank-deficient interpolation problem that has no
         interpolant at all. The principled answer is then to stop insisting on exact
-        interpolation, so each retry only raises ``smoothing``; unlike the removed
-        shifted-copy fallback it adds no constraint the data do not contain, and it degrades
-        continuously (at ``1e-10`` the fit is an interpolant to ~10 significant digits).
+        interpolation, so each retry only raises ``smoothing``; it adds no
+        constraint the data do not contain, and it degrades continuously (at ``1e-10`` the fit is an interpolant to ~10 significant digits).
         """
         try:
             return RBFInterpolator(par, obs, neighbors=neighbors, smoothing=self.smoothing,

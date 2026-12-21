@@ -248,7 +248,7 @@ def test_stage_field_membership_and_describe():
     assert "zeta_j = min(1, (j/2)^-0.6), each version clipped to [-4, 4]" in text
     text = Stage(algorithm="DAMH", proposal=Hamiltonian(step_size=0.1, num_steps=3), max_evaluations=5,
                  installation=AveragedInstallation()).describe()
-    assert "fixed proposal density only" in text
+    assert "the sub-chain proposal changes at every install" in text
 
 
 def test_stage_refuses_a_wrong_type_and_polyak():

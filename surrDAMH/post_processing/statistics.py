@@ -5,12 +5,11 @@ Numerical post-processing of one sampling run: weighted moments, autocorrelation
 effective sample size, Gelman-Rubin R-hat, cost per uncorrelated sample and best-fit
 selection from the raw snapshots.
 
-Split out of the former single-file ``surrDAMH/post_processing.py`` (WS9b). Of the
-package's own modules, this one imports only ``base`` -- so the private ``raw_data``
+Of the package's own modules, this one imports only ``base``; the private ``raw_data``
 column helpers used by both ``find_best_fits`` here and the readers/plots live here as
 well.
 
-``SamplesStatistics(SamplesBase)`` is the first link of the mixin chain that is combined
+``SamplesStatistics(SamplesBase)`` is the first link of the chain that is combined
 into :class:`surrDAMH.post_processing.Samples` in ``loading.py``
 (``SamplesStatistics`` -> ``SamplesPlots`` -> ``SamplesReports`` -> ``Samples``); its
 methods use the attributes and resolver helpers (``list_of_stages``, ``stage_names``,
@@ -60,9 +59,8 @@ def _require_raw_data_columns(frame: pd.DataFrame, path: str, columns: List[str]
     """
     Refuse a ``raw_data`` chunk that lacks a column the requested ranking needs.
 
-    Finding P10: these columns used to be read permissively, so a truncated or
-    foreign-format file produced all-NaN scores, which then became ``-inf`` and ranked the
-    rows last -- an arbitrary "best fit" table that looked complete. WS9b makes it an error.
+    A truncated or foreign-format file would give all-NaN scores and an arbitrary "best fit"
+    table, so it is an error.
     """
     missing = [name for name in columns if name not in frame.columns]
     if not missing:
@@ -72,7 +70,7 @@ def _require_raw_data_columns(frame: pd.DataFrame, path: str, columns: List[str]
         f"ranking_mode={ranking_mode!r}.\n"
         f"  found: {list(frame.columns)}\n"
         f"Output format v2 writes them for every run (docs/outputs.md); a file without them "
-        f"was not written by this version and there is no converter (decision 6)."
+        f"was not written by this version."
     )
 
 
@@ -173,7 +171,7 @@ class SamplesStatistics(SamplesBase):
                 ratio comes from are whole-stage totals either way.
         """
         evaluated = self.summary["accepted"] + self.summary["rejected"]
-        if "audited" in self.summary.columns:  # S2 (2026-10-09): audits are exact evaluations too (0 without)
+        if "audited" in self.summary.columns:  # audits are exact evaluations too (0 without)
             evaluated = evaluated + self.summary["audited"].fillna(0)
         ratio_evaluated = evaluated / self.summary["sum"]
         # add column to summary:
@@ -378,7 +376,7 @@ class SamplesStatistics(SamplesBase):
         Only the exactly evaluated snapshots take part: ``prerejected`` rows have no exact
         observations (their ``obs_*`` block is NaN in format v2) and are dropped. Rows whose
         score is not finite are dropped as well -- the ordering itself is delegated to
-        :func:`rank_best_fit_candidates`, the unit-tested ranking function (finding P3).
+        :func:`rank_best_fit_candidates`.
 
         Args:
             no_observations: length of the observation vector.
@@ -396,8 +394,7 @@ class SamplesStatistics(SamplesBase):
             ValueError: ``no_observations <= 0``, ``observations`` of the wrong length, or an
                 unsupported ``ranking_mode``.
             RunFormatError: a ``raw_data`` file does not contain the columns this ranking
-                mode needs (finding P10: this used to degrade silently to ``-inf`` scores,
-                i.e. an arbitrary "best" table).
+                mode needs.
         """
         if no_observations <= 0:
             raise ValueError("no_observations must be positive.")
@@ -420,8 +417,7 @@ class SamplesStatistics(SamplesBase):
             )
 
         # chains are addressed by their raw_data FILE here, so "all chains" means "every
-        # file this stage wrote" -- not "as many as global stage 0 has" (same class of bug
-        # as finding P7).
+        # file this stage wrote" -- not "as many as global stage 0 has".
         requested_chains = None if chains_to_disp is None else [int(c) for c in chains_to_disp]
         stage_indices = self._resolve_stages(stages_to_disp)
 
@@ -588,14 +584,13 @@ class Autocorrelation:
             burn_in (list of list of int): Burn-in for each analysed stage and each analysed
                 chain. If None, set to [[0] * no_chains] * S.
             chains_to_disp (list of int): Chains to analyse. If None, every chain of the
-                FIRST ANALYSED stage (finding P7: the chain count used to be taken from
-                global stage 0, whether or not stage 0 was among the stages analysed).
+                FIRST ANALYSED stage.
         """
         self.samples = samples
         self.stages_to_disp = samples._resolve_stages(stages_to_disp)
         self.stages = [samples.list_of_stages[i] for i in self.stages_to_disp]
-        # P7: the chains come from the stages actually analysed, not from global stage 0.
-        # 2026-10-08: a chain is identified by its ORIGINAL number across the analysed stages
+        # The chains come from the stages actually analysed, not from global stage 0.
+        # A chain is identified by its ORIGINAL number across the analysed stages
         # (lineages and selection masks can give stages different chain lists).
         chains = samples._chains_across_stages(self.stages_to_disp, chains_to_disp)
         self.chains_to_disp = [chain for chain, _ in chains]

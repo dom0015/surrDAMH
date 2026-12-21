@@ -22,27 +22,24 @@ TAG_UPDATE = 3  # signal that sampler wants new evaluator if available
 TAG_EVALUATOR_OBJECT = 4  # this message contains evaluator object (or None if sampler terminated)
 TAG_STOP_UPDATING = 5  # when sampler knows that it will not want new evaluator later
 TAG_INITIAL_SURROGATE = 6  # collector -> sampler, once at start-up: can an evaluator be provided?
-TAG_EVALUATOR_NEEDED = 7  # sampler -> collector: I am blocked waiting for my FIRST evaluator (2026-09-22)
-#                          or, since 2026-09-30, for an answer to my outstanding request (get_newest_evaluator)
+TAG_EVALUATOR_NEEDED = 7  # sampler -> collector: I am blocked waiting for my FIRST evaluator
+#                          or for an answer to my outstanding request (get_newest_evaluator)
 TAG_FIRST_SNAPSHOT = 10
 
 # Seconds to wait between printing a fatal traceback and calling MPI_Abort. MPI_Abort makes the
 # launcher tear the job down immediately, and mpiexec (MPICH/Hydra) then discards whatever its I/O
 # forwarding still holds: without this grace period the traceback of a rank that fails while
-# another rank is inside MPI_Comm_spawn is lost entirely and the user only sees a silent exit 1
-# (measured: 0/3 runs kept the message, 5/5 keep it with 0.5 s). Lives here (not in core.py) so
+# another rank is inside MPI_Comm_spawn is lost entirely and the user only sees a silent exit 1.
+# in the launcher's output. Lives here (not in core.py) so
 # the spawned solver children can import it without pulling in the whole framework.
 ABORT_GRACE_SECONDS = 0.5
 
-# Idle throttling of the service loops (solvers pool, collector), findings 4.2/M11. Both loops are
-# otherwise a pure busy-wait on Iprobe/Get_status and peg a core at 100% even with nothing to do.
-# Measured on toy_examples/typical_example.py (4 ranks, MPICH, 32-core container): 4m20s of user
-# CPU before, 3m35s after, at unchanged wall time.
+# Idle throttling of the service loops (solvers pool, collector). Both loops are
+# otherwise a pure busy-wait on Iprobe/Get_status and pin a core at 100% even with nothing to do.
 #
-# The sleep must not be unconditional-per-idle-iteration: with a sub-millisecond forward model the
+# The sleep must not be unconditional per idle iteration: with a sub-millisecond forward model the
 # pool is "idle" only for the fraction of a millisecond its child needs, and sleeping 1 ms there
-# adds that to every evaluation (measured on toy_examples/minimal_example.py, whose solver is an
-# analytic formula: 9.4 s -> 13.9 s wall). Hence ServiceLoopThrottle below: spin as before for the
+# adds that to every evaluation. Hence ServiceLoopThrottle below: spin without sleeping for the
 # first IDLE_SPIN_ITERATIONS consecutive idle iterations (cheap Iprobe calls, ~0.1-0.5 ms in total,
 # enough to cover a fast solver's turnaround), and only sleep once the loop is idle beyond that.
 IDLE_SLEEP_SECONDS = 0.001
@@ -55,10 +52,10 @@ class ServiceLoopThrottle:
 
     Call :meth:`step` exactly once per loop iteration with whether that iteration did any real
     work. Consecutive idle iterations first spin (no sleep at all, so a fast forward model sees
-    the same latency as before this existed) and then sleep ``sleep_seconds`` each.
+    no added latency) and then sleep ``sleep_seconds`` each.
 
-    Purely a timing device: it sends, receives and reorders nothing, and a loop using it makes the
-    same sequence of MPI calls it made before.
+    Purely a timing device: it sends, receives and reorders nothing, and does not change the
+    sequence of MPI calls of the loop.
     """
 
     def __init__(self, spin_iterations: int = IDLE_SPIN_ITERATIONS,
@@ -81,14 +78,13 @@ class ServiceLoopThrottle:
 
 # Below this value for MPI_TAG_UB, a run that cannot be bounded in advance (only a time limit) is
 # considered at risk. The MPI standard guarantees MPI_TAG_UB >= 32767 only; real implementations
-# offer far more (measured here: MPICH 4.3.1 reports 1073741823 = 2^30 - 1), which no realistic
-# run exhausts.
+# offer far more (e.g. MPICH reports 2^30 - 1), which no realistic run exhausts.
 TAG_UB_UNBOUNDED_RUN_THRESHOLD = 1 << 20
 
 
 def check_tag_upper_bound(list_of_stages: List[Any], tag_ub: int | None = None) -> str | None:
     """
-    Start-up diagnostic for finding 2.11: warn if this run could plausibly exhaust ``MPI_TAG_UB``.
+    Start-up diagnostic: warn if this run could plausibly exhaust ``MPI_TAG_UB``, the largest MPI tag.
 
     Two counters in this module grow by one per full-model evaluation and are used *as MPI tags*:
     ``SolverMPI.tag_solver`` (sampler -> solvers pool request tag) and ``CommSnapshot_sampler.idx``
@@ -163,15 +159,15 @@ def _values_equal(own: Any, reference: Any) -> bool:
 
 def check_configuration_consistency(conf: Configuration, comm: Any = None) -> None:
     """
-    Fail loudly at start-up if the ranks were given different ``Configuration`` objects (2.9).
+    Fail loudly at start-up if the ranks were given different ``Configuration`` objects.
 
     Rank 0 broadcasts the **requested** values (the literal constructor arguments, snapshotted in
     ``Configuration.__post_init__``) of every field in
     ``surrDAMH.configuration.POSTERIOR_AFFECTING_FIELDS``, and every rank compares its own
     snapshot field by field. A script that builds its ``Configuration`` correctly runs the same
     call with the same literal arguments on every rank, so the requested values always match;
-    a script that (by bug) builds a different one per rank used to run anyway - sampling a
-    different posterior per chain, hanging, or crashing somewhere unrelated later.
+    a script that (by mistake) builds a different one per rank would otherwise sample a
+    different posterior per chain, hang, or crash somewhere unrelated later.
 
     Why the *requested* values and not the effective ones: ``use_surrogate_gradients`` may
     legitimately end up different per rank, since
@@ -224,12 +220,12 @@ def check_configuration_consistency(conf: Configuration, comm: Any = None) -> No
         return
     if differences:
         raise RuntimeError(
-            f"Configuration mismatch across MPI ranks (finding 2.9): rank {rank} was constructed with "
+            f"Configuration mismatch across MPI ranks: rank {rank} was constructed with "
             f"posterior-affecting Configuration field(s) differing from rank 0: " + "; ".join(differences) +
             ". Every rank must construct the same Configuration(...); fix the script so it does not "
             "make any Configuration argument depend on the rank.")
     raise RuntimeError(
-        f"Configuration mismatch across MPI ranks (finding 2.9): rank {rank}'s own posterior-affecting "
+        f"Configuration mismatch across MPI ranks: rank {rank}'s own posterior-affecting "
         "Configuration fields match rank 0's, but at least one other rank reported a difference - see "
         "its traceback for the offending field(s). The whole job is aborted because the ranks would "
         "otherwise sample different posteriors.")
@@ -237,7 +233,7 @@ def check_configuration_consistency(conf: Configuration, comm: Any = None) -> No
 
 def send_initial_surrogate_availability(rank_sampler: int, can_provide_evaluator: bool) -> None:
     """
-    Collector side of the start-up handshake (WS8, finding 2.2).
+    Collector side of the start-up handshake.
 
     Tells one sampler whether the collector can hand out a surrogate evaluator *before*
     receiving any new snapshot, i.e. whether it has a pretrained/restored surrogate or
@@ -280,7 +276,7 @@ class CommEvaluator_sampler:
 
     def request_evaluator(self) -> None:
         """
-        Sends signal to collector, that he is ready to receive a new evaluator.
+        Sends signal to collector that this sampler is ready to receive a new evaluator.
         Prepares irecv request for the new evaluator.
         """
         self.idx += 1
@@ -299,8 +295,8 @@ class CommEvaluator_sampler:
     def announce_waiting(self) -> None:
         """
         Tell the collector that this sampler is about to block in ``get_evaluator()`` for its
-        first evaluator (2026-09-22). The collector uses it to break the deadlock of a surrogate
-        stage that starts before ``min_snapshots_initial`` snapshots exist: once every active
+        first evaluator. The collector uses it to avoid a deadlock when a surrogate
+        stage starts before ``min_snapshots_initial`` snapshots exist: once every active
         sampler has announced, it trains the initial surrogate on the snapshots it has. One int,
         sent eagerly; the collector always has a matching ``TAG_EVALUATOR_NEEDED`` ``Irecv`` posted.
         """
@@ -310,7 +306,7 @@ class CommEvaluator_sampler:
     def get_newest_evaluator(self) -> Evaluator:
         """
         Block until the collector answers the outstanding request with its CURRENT evaluator,
-        then post the next request (2026-09-30). Precondition: an evaluator was received before
+        then post the next request. Precondition: an evaluator was received before
         and a request is outstanding (as right after ``get_evaluator(); request_evaluator()``).
 
         Normally the collector answers a request only once it has an evaluator this sampler has
@@ -329,7 +325,7 @@ class CommEvaluator_sampler:
         """
         Waits for current evaluator.
         """
-        # 2026-11-18: with Configuration.evaluator_transfer="file" the message is a token naming
+        # With Configuration.evaluator_transfer="file" the message is a token naming
         # the file that holds the evaluator; an Evaluator (or None) passes through unchanged
         evaluator = resolve_received_evaluator(self.request_irecv.wait())
         self.evaluator = evaluator
@@ -342,15 +338,15 @@ class CommEvaluator_sampler:
         """
         buf = np.array([self.idx], dtype=int)
         self.comm_world.Send(buf=buf, dest=self.rank_collector, tag=TAG_STOP_UPDATING)
-        evaluator = resolve_received_evaluator(self.request_irecv.wait())  # token -> evaluator (2026-11-18)
+        evaluator = resolve_received_evaluator(self.request_irecv.wait())  # token -> evaluator
         self.request_irecv = None
         # Complete the last TAG_UPDATE Isend posted by request_evaluator() before dropping the
-        # reference (finding 2.10): abandoning a pending non-blocking send is undefined by the MPI
+        # reference: abandoning a pending non-blocking send is undefined by the MPI
         # standard (the buffer may still be read by the implementation). Same pattern as
         # request_evaluator() itself and as CommEvaluator_collector.terminate(). The message is a
         # single int, so it is sent eagerly and this never blocks; the collector always has a
         # matching TAG_UPDATE Irecv posted (re-posted in sampler_requests_evaluator(), cancelled
-        # only in sampler_stops()/terminate()). Wire protocol unchanged.
+        # only in sampler_stops()/terminate()).
         if self.request_Isend is not None:
             self.request_Isend.Wait()
         self.request_Isend = None
@@ -390,12 +386,12 @@ class CommEvaluator_collector():
     def sampler_is_blocked(self) -> bool:
         """
         True once the sampler announced (``TAG_EVALUATOR_NEEDED``) that it is blocked waiting for
-        its first evaluator; stays True until ``send_evaluator`` serves it (2026-09-22).
+        its first evaluator; stays True until ``send_evaluator`` serves it.
         """
         if not self.blocked_waiting_for_first_evaluator and self.request_needed_signal is not None \
                 and self.request_needed_signal.Get_status():
             self.request_needed_signal.Wait()
-            # read before re-posting: the new Irecv reuses the buffer (2026-09-30)
+            # read before re-posting: the new Irecv reuses the buffer
             self.announced_idx = int(self.recv_buffer_needed[0])
             self.request_needed_signal = self.comm_world.Irecv(buf=self.recv_buffer_needed, source=self.rank_sampler,
                                                                tag=TAG_EVALUATOR_NEEDED)
@@ -405,7 +401,7 @@ class CommEvaluator_collector():
     def sampler_waits_for_answer(self) -> bool:
         """
         True if the sampler announced (``TAG_EVALUATOR_NEEDED``) that it is blocked on an update
-        request the collector has not answered yet (2026-09-30). Polled only once an evaluator
+        request the collector has not answered yet. Polled only once an evaluator
         exists and this sampler already got it: ``CommEvaluator_sampler.get_newest_evaluator``
         then needs an answer even though nothing newer exists. An announcement for a request
         that was already answered (``announced_idx <= current_idx``, e.g. the one sent before
@@ -423,7 +419,7 @@ class CommEvaluator_collector():
             self.request_needed_signal.Cancel()
             self.request_needed_signal.Wait()
             self.request_needed_signal = None
-            # a sampler may announce more than once (get_newest_evaluator, 2026-09-30); receive any
+            # a sampler may announce more than once (get_newest_evaluator); receive any
             # announcement that is still unmatched so that none is left behind at finalization
             while self.comm_world.Iprobe(source=self.rank_sampler, tag=TAG_EVALUATOR_NEEDED):
                 self.comm_world.Recv(buf=self.recv_buffer_needed, source=self.rank_sampler, tag=TAG_EVALUATOR_NEEDED)
@@ -466,7 +462,7 @@ class CommEvaluator_collector():
     def final_message_owed(self) -> bool:
         """
         After ``sampler_stops()``: True when ``terminate()`` will send a last ``TAG_EVALUATOR_OBJECT``
-        message, i.e. the sampler's last request is unanswered (2026-11-18: the collector makes a
+        message, i.e. the sampler's last request is unanswered (the collector makes a
         file-mode token only for a message that is really sent).
         """
         return self.current_idx != self.max_idx
@@ -715,7 +711,7 @@ class SolverMPI(Communicator):
     def get_observations(self, ):
         tmp = time.time()
         # the solvers pool answers with a pickled [observations, solver_tag] payload; the MPI tag
-        # of that message is the request tag, never the solver status code (finding 2.4)
+        # of that message is the request tag, never the solver status code
         [self.observations, solver_tag] = self.comm_world.recv(source=self.rank_solvers_pool)
         tmp2 = time.time() - tmp
         self.tt_recv = self.tt_recv + tmp2

@@ -10,9 +10,8 @@ _UPDATER_REGISTRY: dict[str, type[Updater]] = {}
 #: an optional dependency): imported on the first registry miss for that name.
 _LAZY_UPDATER_MODULES: dict[str, str] = {"NeuralNetworkUpdater": "surrDAMH.surrogates.torch_perceptron_minibatches"}
 
-#: Class names under which checkpoints of earlier versions recorded a surrogate, mapped to the
-#: current class name (2026-09-22, ``NeuralNetworkUpdaterMinibatches`` -> ``NeuralNetworkUpdater``).
-#: Read-side tolerance only, like the carry-over key map in ``modules.continuation``.
+#: Alternative class names recorded in checkpoints, mapped to the registered class name.
+#: Read-side tolerance only.
 LEGACY_SURROGATE_TYPE_NAMES: dict[str, str] = {"NeuralNetworkUpdaterMinibatches": "NeuralNetworkUpdater"}
 
 _UpdaterClass = TypeVar("_UpdaterClass", bound=type[Updater])
@@ -22,10 +21,8 @@ def register_updater(cls: _UpdaterClass) -> _UpdaterClass:
     """
     Class decorator: make ``cls`` loadable by name from a checkpoint (``SurrogateReused``).
 
-    Generic in the class it decorates (2026-09-22): annotating it ``type[Updater] ->
-    type[Updater]`` made Pylance/pyright see every decorated updater as the bare ``Updater``,
-    so the constructor arguments of e.g. ``NeuralNetworkUpdater`` were reported as
-    "No parameter named ..." and never offered in completion.
+    Generic in the class it decorates, so type checkers keep the constructor signature of the
+    decorated updater.
     """
     _UPDATER_REGISTRY[cls.__name__] = cls
     return cls
@@ -62,7 +59,7 @@ def SurrogateReused(experiment_folder: str, load_optimizer: bool = True, **overr
     if not os.path.exists(data_path):
         raise FileNotFoundError(f"No surrogate training data found in {experiment_folder!r}")
 
-    # weights_only=True (S22): a checkpoint is data, not code -- refuse to unpickle
+    # weights_only=True: a checkpoint is data, not code -- refuse to unpickle
     # arbitrary objects out of it. Everything stored by the updaters here is tensors,
     # scalars, strings and plain containers, so nothing is lost.
     torch = import_torch("Reading a surrogate checkpoint")

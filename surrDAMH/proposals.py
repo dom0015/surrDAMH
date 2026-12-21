@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Proposal specifications for ``surrDAMH.stages.Stage(proposal=...)`` (2026-09-21).
+Proposal specifications for ``surrDAMH.stages.Stage(proposal=...)``.
 
 These are small, picklable descriptions of *which* proposal a stage uses and with which
 settings. The sampler turns them into the runtime classes of ``surrDAMH.modules.proposals``
@@ -10,8 +10,8 @@ the chain's own seed. A spec holds no random state and can be reused in several 
 
 The step of every proposal (``scale`` / ``beta`` / ``step_size``) is optional. Leave it
 ``None`` and the stage uses the value tuned by the previous adaptive stage of the same
-proposal type, else that proposal's default; ``adaptive`` then defaults to ``True``
-("adapt unless the step is pinned"). Give the step and the proposal is fixed unless you also
+proposal type, else that proposal's default; ``adaptive`` then defaults to ``True``.
+Give the step and the proposal is fixed unless you also
 pass ``adaptive=True``, which then tunes it starting from the given value.
 """
 
@@ -25,8 +25,7 @@ import numpy.typing as npt
 
 
 def _warn_unused_target_rate(spec) -> None:
-    """``target_rate`` only steers the adaptation; with ``adaptive=False`` it is silently unused
-    by the builder, so say so here, when the user can still see the line that set it (2026-09-22)."""
+    """Warn when ``target_rate`` is given with ``adaptive=False``, where it is not used."""
     if spec.target_rate is not None and not spec.adaptive:
         print(f"Warning: {type(spec).__name__}(target_rate={spec.target_rate}, adaptive=False): target_rate "
               "is only used when the proposal adapts; drop it or set adaptive=True", flush=True)
@@ -49,13 +48,12 @@ class RandomWalk:
         adapt_shape: ``True`` (default): the adaptive walk learns the covariance SHAPE from the
             chain's posterior statistics as well as the scale. ``False``: only the scale is
             tuned and the shape stays the one the stage starts with (``scale``, the carried
-            covariance, or the prior-derived default) for the whole stage (2026-11-19). No
-            effect with ``adaptive=False``.
+            covariance, or the prior-derived default) for the whole stage. No effect with
+            ``adaptive=False``.
 
     A non-isotropic ``scale`` matrix or vector of unequal sds given to an ADAPTIVE walk (e.g. a
     Laplace approximation of the posterior covariance) is also the target the shape estimate is
-    shrunk towards while few states have been seen (2026-11-19); a scalar ``scale``, equal sds or
-    a multiple of the identity shrink towards the identity as before.
+    shrunk towards while few states have been seen; otherwise the target is the identity.
     """
     scale: float | npt.ArrayLike | None = None
     adaptive: bool | None = None
@@ -82,13 +80,12 @@ class PCN:
     Args:
         beta: step in ``(0, 1]``; ``None`` (default): the value tuned by the previous adaptive
             pCN stage, else 0.5. ``beta=1`` proposes an independent draw from the prior, so the
-            acceptance probability is the likelihood ratio (a "prior-draw" component, e.g. inside
-            a ``Mixture``; only sensible in low dimension). An adaptive pCN keeps ``beta`` in
+            acceptance probability is the likelihood ratio. An adaptive pCN keeps ``beta`` in
             ``(0, 1)``.
         adaptive: tune ``beta`` online; ``None`` (default) = ``True`` iff ``beta`` is ``None``.
         target_rate: acceptance rate the tuning aims at; ``None`` = 0.234.
         reference_cov: ``None`` (default) = plain pCN. A matrix ``Sigma`` = generalized pCN
-            (Rudolf & Sprungk 2018; 2026-11-24): ``x' = m + A (x - m) + B xi`` with the symmetric
+            (Rudolf & Sprungk 2018): ``x' = m + A (x - m) + B xi`` with the symmetric
             square roots ``A = (I - beta^2 Sigma)^(1/2)``, ``B = beta Sigma^(1/2)``, so the moves
             follow ``Sigma`` (e.g. a Laplace approximation of the posterior covariance) while the
             acceptance stays the likelihood ratio. ``Sigma`` must be given in the prior's INTERNAL
@@ -110,15 +107,14 @@ class PCN:
         if self.adaptive is None:
             self.adaptive = self.beta is None
         if self.reference_cov is not None:
-            # 2026-11-24: validate now, where the user still sees the line; the dimension is checked at build time
+            # validate now; the dimension is checked at build time
             from surrDAMH.modules.proposals import generalized_pcn_reference
             self.reference_cov = np.array(self.reference_cov, dtype=float)
             generalized_pcn_reference(self.reference_cov)
         _warn_unused_target_rate(self)
 
     def __repr__(self) -> str:
-        # the dataclass repr, with reference_cov as a shape summary and left out when None (2026-11-24),
-        # so the repr of a plain pCN is unchanged
+        # the dataclass repr, with reference_cov as a shape summary and left out when None
         text = f"PCN(beta={self.beta!r}, adaptive={self.adaptive!r}, target_rate={self.target_rate!r}"
         if self.reference_cov is not None:
             text += f", reference_cov=ndarray(shape={tuple(np.shape(self.reference_cov))})"
@@ -139,13 +135,11 @@ class Hamiltonian:
         integration_time: trajectory length ``T`` in time, instead of ``num_steps``: every
             proposal uses ``num_steps = max(1, round(T / step_size))`` (at most ``max_num_steps``, default 1000), recomputed
             whenever the dual averaging changes the step, so the trajectory length stays ``T``
-            while the step adapts (C1, 2026-10-11).
-        integration_time_jitter: ``j`` in ``[0, 1)``, only with ``integration_time`` (C1b,
-            2026-10-11): every trajectory uses the length ``T u`` with ``u ~ Uniform(1 - j, 1 + j)``
-            drawn from the proposal's own generator (``num_steps = max(1, round(T u / step_size))``,
-            same cap). ``0.0`` (default) draws nothing. Valid because the length is drawn
-            independently of the state (a mixture of reversible kernels is reversible); it removes
-            the antithetic behaviour of a fixed ``T`` (e.g. the deficit of ESS for second moments).
+            while the step adapts.
+        integration_time_jitter: ``j`` in ``[0, 1)``, only with ``integration_time``: every
+            trajectory uses the length ``T u`` with ``u ~ Uniform(1 - j, 1 + j)`` drawn from the
+            proposal's own generator (``num_steps = max(1, round(T u / step_size))``, same cap).
+            ``0.0`` (default) draws nothing. The length is drawn independently of the state.
         max_num_steps: cap on the ``num_steps`` derived from ``integration_time`` (also for the
             jittered length): a positive int (default 1000) or ``None`` for no cap. A cap that
             shortens a trajectory gives a ``RuntimeWarning`` once per proposal. Only with
@@ -162,30 +156,28 @@ class Hamiltonian:
             the dynamics is solved exactly (harmonic-oscillator rotation) and only the
             likelihood gradient is integrated numerically -- the splitting scheme of Beskos,
             Pinski, Sanz-Serna & Stuart (2011), recommended for a standard-normal internal
-            prior; its step-size acceptance rate does not degrade as the dimension grows,
-            unlike plain leapfrog.
+            prior; its acceptance rate does not drop as the dimension grows.
         adaptive: tune ``step_size`` online (dual averaging); ``None`` (default) = ``True``
             iff ``step_size`` is ``None``. ``mass`` and ``num_steps`` are never tuned (with
             ``integration_time``, ``num_steps`` follows the step). A stage with ``step_size=None``
             whose mass equals the previous adaptive Hamiltonian stage's continues that stage's
             dual averaging instead of restarting it.
         target_rate: acceptance rate the tuning aims at; ``None`` = 0.8.
-        tempered_fraction: ``f`` in ``[0, 0.5]`` (C3, 2026-10-12): share of each trajectory's
-            ``L`` steps tempered at EACH end, ``n_t = min(floor(f L), L // 2)`` (with jitter, ``L``
-            is the trajectory's own count). ``0.0`` (default) = off, bit-identical to no tempering.
+        tempered_fraction: ``f`` in ``[0, 0.5]``: share of each trajectory's ``L`` steps
+            tempered at EACH end, ``n_t = min(floor(f L), L // 2)`` (with jitter, ``L`` is the
+            trajectory's own count). ``0.0`` (default) = off.
         tempered_beta: ``beta`` in ``(0, 1]``: inverse temperature reached between heating and
             cooling; ``1.0`` (default) = off. Give both or neither (``f > 0`` iff ``beta < 1``).
-        likelihood_weight: ``tau`` in ``[0, 1]`` (flattened likelihood, note 32 §1): every
-            momentum kick of the trajectory uses ``tau * grad log L`` instead of ``grad log L``
-            (the prior part, the position updates and the flip are unchanged); the map stays
-            volume-preserving and reversible and the acceptance test uses the exact energy, so the
-            posterior is preserved. ``1.0`` (default) = off, bit-identical; ``tau = 0`` = prior
+        likelihood_weight: ``tau`` in ``[0, 1]`` (flattened likelihood): every momentum kick of
+            the trajectory uses ``tau * grad log L`` instead of ``grad log L`` (the prior part,
+            the position updates and the flip are unchanged); the acceptance test uses the exact
+            energy, so the posterior is unchanged. ``1.0`` (default) = off; ``tau = 0`` = prior
             dynamics (with ``integrator="dimension_robust"``, ``mass=1`` and
             ``integration_time=pi/2`` an independent prior draw). Like a tempered proposal it does
             not adapt its step (``adaptive=True`` raises): use it as a pinned ``Mixture``
             component with ``adaptive=False``. May be combined with the tempered fields.
 
-    Tempered trajectory (Neal 2011, §5.5.2; note 30): the leapfrog runs on the ordinary
+    Tempered trajectory (Neal 2011, §5.5.2): the leapfrog runs on the ordinary
     gradient, but the momentum is multiplied by ``sqrt(alpha)``, ``alpha = beta^(-1/n_t)``,
     before each of the first ``n_t`` position updates and divided by it after each of the last
     ``n_t``; the middle of the trajectory thus moves at kinetic temperature ``1/beta`` (enough
@@ -253,13 +245,13 @@ class Hamiltonian:
                              "give both to temper the trajectory, or neither")
         if fraction > 0.0 and self.adaptive:
             raise ValueError("Hamiltonian: a tempered component does not adapt its step: pin step_size or set "
-                             "adaptive=False; see note 30 §4")
+                             "adaptive=False")
         weight = float(self.likelihood_weight)
         if not 0.0 <= weight <= 1.0:
             raise ValueError(f"Hamiltonian.likelihood_weight must be in [0, 1], got {self.likelihood_weight!r}")
         if weight < 1.0 and self.adaptive:
             raise ValueError("Hamiltonian: a flattened-likelihood component does not adapt its step: pin step_size "
-                             "or set adaptive=False; see note 32 §1.2")
+                             "or set adaptive=False")
         _warn_unused_target_rate(self)
 
 
@@ -290,7 +282,7 @@ class Block:
         probabilities: probability of drawing each group per (outer) iteration; ``None``
             (default) = uniform. Positive numbers, normalised when the proposal is built.
 
-    Adaptation (C2, 2026-10-12): a sub-proposal MAY adapt (its step left ``None``, or
+    Adaptation: a sub-proposal MAY adapt (its step left ``None``, or
     ``adaptive=True``); ``adapt()`` reaches only the sub-proposal of the group that proposed. A
     ``Block`` is adaptive iff one of its sub-proposals is. Its tuned values are pooled over the
     chains at the end of the stage but a Block hands NOTHING over to the following stages: its
@@ -316,7 +308,7 @@ class Block:
 
     @property
     def adaptive(self) -> bool:
-        """True iff any sub-proposal adapts (C2; a Block of fixed sub-proposals is not adaptive)."""
+        """True iff any sub-proposal adapts."""
         return any(bool(p.adaptive) for p in self.proposals)
 
     @property
@@ -327,7 +319,7 @@ class Block:
 @dataclass
 class Mixture:
     """
-    Random choice between several full-dimension proposals (C2, 2026-10-12): every (outer)
+    Random choice between several full-dimension proposals: every (outer)
     iteration draws one component with the given probabilities and that component proposes
     the move of ALL parameters (in a DAMH stage: the whole sub-chain of that iteration). A
     fixed-weight mixture of reversible kernels is reversible, so the target is unchanged.
@@ -348,7 +340,7 @@ class Mixture:
     following ``RandomWalk()`` stage starts from the mixture's adaptive random walk's scale).
 
     A generalized pCN (``PCN(reference_cov=...)``) component hands over under its own key
-    (2026-11-24, see ``PCN``). V1 restriction: at most one ADAPTIVE component per type (e.g. not two
+    (see ``PCN``). At most one ADAPTIVE component per type (e.g. not two
     ``RandomWalk()``; counted by spec type, so not an adaptive plain next to an adaptive generalized
     ``PCN`` either); their carry-over keys would collide, so building such a mixture raises ``ValueError``. Pin
     the step of one of them (it is then fixed) or use different types. A typical use is a fixed
@@ -386,8 +378,8 @@ class Mixture:
 
 ProposalSpec = Union[RandomWalk, PCN, Hamiltonian, Block, Mixture]
 
-#: Name of the step field of each spec type (what "adapt unless pinned" looks at, and the
-#: key under which an adaptive stage hands its tuned value to the following stages).
+#: Name of the step field of each spec type (whether it is ``None`` sets the default of
+#: ``adaptive``; also the key under which an adaptive stage hands its tuned value to the following stages).
 STEP_FIELD: dict[type, str] = {RandomWalk: "scale", PCN: "beta", Hamiltonian: "step_size"}
 
 __all__ = ["RandomWalk", "PCN", "Hamiltonian", "Block", "Mixture", "ProposalSpec", "STEP_FIELD"]

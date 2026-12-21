@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Global Gaussian approximation-error model of the surrogate (S1, 2026-10-09; note 22 §4 P3, note 25 S1).
+(experimental) Global Gaussian approximation-error model of the surrogate.
 
 With observed data ``y``, the Gaussian noise model ``Normal(mean=y, sd or cov=Sigma_noise)``, a surrogate
 ``G~`` and the statistics of its residuals ``r = G(u) - G~(u)`` -- the mean ``eps`` and the covariance
@@ -10,8 +10,7 @@ With observed data ``y``, the Gaussian noise model ``Normal(mean=y, sd or cov=Si
     L~(u) = N( y ; G~(u) + eps , Sigma_noise + Sigma_surr ).
 
 The exact likelihood is never changed; the delayed-acceptance correction uses the same ``L~`` as the
-sub-chain, so a DAMH chain still targets the exact posterior (the error model changes which proposals pass
-the first stage, not the target).
+sub-chain. The error model changes which proposals pass the first stage.
 
 Pure functions, no MPI: used by the collector (``process_COLLECTOR``), by the local runner's
 ``LocalSurrogateManager`` and by the sampler (``AlgorithmBase``):
@@ -36,7 +35,7 @@ from surrDAMH.distributions.normal import Normal
 #: Up to this many observations ``Sigma_surr`` is a full (Ledoit-Wolf shrunk) covariance matrix; above it,
 #: the diagonal of the residual variances (stored as a vector, so the pickled evaluator stays small).
 ERROR_MODEL_FULL_COV_MAX_OBS = 50
-#: Names of the error-model entries in ``Evaluator.averageable_state()`` (S3 averaging).
+#: Names of the error-model entries in ``Evaluator.averageable_state()`` (averaging).
 ERROR_MODEL_STATE_KEYS: tuple[str, str] = ("error_model.bias", "error_model.cov")
 
 
@@ -138,14 +137,14 @@ class CorrectedNormal(Normal):
     ``grad_logpdf``) whose ``logpdf`` adds ``log_normalization`` = ``-1/2 log det(Sigma_tot) + 1/2 log
     det(Sigma_noise)``: ``Normal.logpdf`` drops the constant ``-1/2 log det(2 pi Sigma_noise)`` of the exact
     likelihood, and this keeps the SAME convention, so ``log L~`` and the exact ``log L`` are on one scale
-    (``raw_data``, the S2 audit statistic ``log L - log L~``). A full covariance is factorised once.
+    (``raw_data``, the audit statistic ``log L - log L~``). A full covariance is factorised once.
     """
 
     def __init__(self, mean: npt.NDArray, log_normalization: float, cov: npt.NDArray | None = None,
                  sd: npt.NDArray | None = None) -> None:
         if cov is not None:
             super().__init__(mean=np.asarray(mean, dtype=float), cov=np.asarray(cov, dtype=float))
-            # the factor Normal.__init__ computed (the same cho_factor(cov, lower=True) call; 2026-11-27):
+            # the factor Normal.__init__ computed (the same cho_factor(cov, lower=True) call):
             # no second factorisation
             self._cho = self._cov_factor
         else:

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Automatic mode (2026-10-08): a stage layout and a surrogate chosen from a budget.
+Automatic mode (experimental): a stage layout and a surrogate chosen from a budget.
 
 ``Problem.run_sampling_auto(conf, budget=..., mode=...)`` / ``run_sampling_local_auto`` call
 :func:`plan_auto`, apply the configuration fields it owns (``Configuration._set_by_auto``) and run
@@ -9,13 +9,12 @@ the explicit stage list it produced with ``run_sampling`` / ``run_sampling_local
 plan is printed at start-up and recorded under ``"auto"`` in ``run_manifest.json``, so an expert
 can copy the stage list into a plain ``run_sampling`` call.
 
-Layout (``library_notes/25_robust_by_default_roadmap_2026-10-08.md`` §5). Every number below is a
-PLACEHOLDER chosen before validation (note 25 §6 will tune them, the warm-up share first):
+Layout. Every number below is a placeholder that has not been validated:
 
 * ``d`` = number of parameters, ``C`` = number of chains (sampler ranks; 1 locally), ``K = 4``.
 * evaluation budget: ``T = budget - test_data_size``, ``B = T // C`` exact evaluations per chain.
-* ``B < 50 d`` (a surrogate trained on fewer points does not pay, note 19 §4), or an MPI run without
-  a collector: one adaptive random-walk MH stage with the whole budget (no held-out set then).
+* ``B < 50 d``, or an MPI run without a collector: one adaptive random-walk MH stage with the
+  whole budget (no held-out set then).
 * otherwise a burn-in MH warm-up (``Stage(burn_in=True)``: the chain continues into the first chunk,
   the warm-up is left out of the posterior by default) with ``n0 = clip(20 d, 0.05 B, 0.25 B)`` evaluations, then ``K``
   DAMH-SMU chunks (sub-chain length 1) of ``(B - n0) // K`` evaluations, the remainder added to the
@@ -24,30 +23,19 @@ PLACEHOLDER chosen before validation (note 25 §6 will tune them, the warm-up sh
 * ``mode="robust"``: the chunks use an adaptive ``RandomWalk()``; ``mode="fast"``:
   ``Hamiltonian(integrator="dimension_robust", mass="covariance",
   integration_time=AUTO_FAST_INTEGRATION_TIME, integration_time_jitter=AUTO_FAST_INTEGRATION_TIME_JITTER)``
-  (C1b: T = pi/2, jitter 0.5, placeholders) with a dual-averaged step (C1, 2026-10-11): the
-  mass is the inverse of the chain's posterior covariance estimate (pooled statistics of the
-  warm-up and the previous chunks), re-resolved at every chunk start; ``num_steps`` follows
-  ``T u / step_size``; a chunk whose mass changed by at most 20 % (relative spectral norm) continues the
-  previous chunk's dual averaging, else restarts it from the carried step rescaled to the new mass (C1b).
-* the MH warm-up is a burn-in: at its end the pooled posterior statistics are discounted to
-  ``max(100, 10 d)`` states' weight (C1b), so the chunks' statistics are dominated by their own states.
-* posterior statistics (C1): every stage updates the chain's one persistent ``(n, mean, M2)``,
-  pooled over the chains at every stage end and carried on, so the robust mode's chunks start
-  their random-walk shape from the warm-up's statistics as well.
-
-* S2 safety components (2026-10-09): every DAMH chunk runs an exact random-walk step with
-  probability ``AUTO_EXACT_STEP_PROBABILITY`` and audits a pre-rejected proposal with probability
-  ``AUTO_AUDIT_PREREJECTED`` (``Stage.exact_step_probability`` / ``Stage.audit_prerejected``); both
-  spend exact evaluations inside the chunk budgets, the per-chain budget rule is unchanged.
-* S3 diminishing adaptation (2026-10-09): every DAMH chunk sets ``Stage.polyak_averaging =
-  AUTO_POLYAK_AVERAGING`` (True): the installed network is the running mean of the networks the
-  chain received in that chunk.
-* S1 surrogate error model (2026-10-09): every DAMH chunk sets ``Stage.surrogate_error_model =
-  AUTO_SURROGATE_ERROR_MODEL`` (True): the surrogate likelihood is ``N(y; G~ + eps, Sigma_noise +
-  Sigma_surr)`` with the residual statistics the collector estimated on the snapshots and the held-out
-  set (snapshots only when there is no held-out set, e.g. with a ``SolverSpec``); exact likelihood unchanged.
-
-Not covered here (later steps of note 25): ``continue_sampling_auto`` (an automatic continuation), the validation of the placeholder numbers.
+  (T = 3.0, jitter 0.5) with a dual-averaged step: the mass is the inverse of the chain's
+  posterior covariance estimate (pooled statistics of the warm-up and the previous chunks),
+  re-resolved at every chunk start; ``num_steps`` follows ``T u / step_size``; a chunk whose mass
+  changed by at most 20 % (relative spectral norm) continues the previous chunk's dual averaging,
+  else restarts it from the carried step rescaled to the new mass.
+* at the end of the burn-in warm-up the pooled posterior statistics are discounted to
+  ``max(100, 10 d)`` states' weight, so the chunks' statistics are dominated by their own states.
+* every DAMH chunk sets ``Stage.exact_step_probability = AUTO_EXACT_STEP_PROBABILITY``,
+  ``Stage.audit_prerejected = AUTO_AUDIT_PREREJECTED`` (both spend exact evaluations inside the
+  chunk budgets), ``Stage.polyak_averaging = AUTO_POLYAK_AVERAGING`` and
+  ``Stage.surrogate_error_model = AUTO_SURROGATE_ERROR_MODEL``; the error model is estimated on
+  the snapshots and the held-out set (snapshots only when there is no held-out set, e.g. with a
+  ``SolverSpec``).
 """
 
 from __future__ import annotations
@@ -68,7 +56,7 @@ if TYPE_CHECKING:
 #: Values of ``mode``.
 AUTO_MODES: tuple[str, ...] = ("robust", "fast")
 
-# --- placeholder numbers of the layout rule (note 25 §5; to be tuned by the §6 validation) ---
+# --- placeholder numbers of the layout rule (not validated) ---
 #: number of DAMH chunks after the warm-up
 AUTO_CHUNKS = 4
 #: below ``MIN_EVALUATIONS_PER_DIMENSION * d`` evaluations per chain no surrogate is used
@@ -88,20 +76,17 @@ TEST_DATA_TIME_BUDGET = 64
 #: seed of the held-out prior draws (the default of ``TestData.generate``)
 TEST_DATA_SEED = 25347
 #: Hamiltonian proposal of the fast mode: trajectory length T in time; mass="covariance",
-#: num_steps = round(T / step_size). Placeholder (author decision 2026-10-11): T = 3.0 with the jitter below;
-#: on the 10-D test it beat pi/2 (a quarter period of the preconditioned Gaussian) on both means and second
-#: moments (C1b evidence). With M = Sigma^-1 every direction rotates with angular frequency 1, so T is a
-#: fraction of the period 2 pi for every direction.
-AUTO_FAST_INTEGRATION_TIME = 3.0  # placeholder (author decision 2026-10-11: T = 3 with jitter 0.5 beat pi/2 on the 10-D test, C1b evidence)
-#: C1b placeholder: per-trajectory jitter of T (T u, u ~ Uniform(1 - j, 1 + j)), which removes the
-#: antithetic second-moment deficit of a fixed T
+#: num_steps = round(T / step_size). With M = Sigma^-1 every direction rotates with angular
+#: frequency 1, so T is a fraction of the period 2 pi for every direction.
+AUTO_FAST_INTEGRATION_TIME = 3.0  # placeholder
+#: per-trajectory jitter of T (T u, u ~ Uniform(1 - j, 1 + j))
 AUTO_FAST_INTEGRATION_TIME_JITTER = 0.5
-#: S2 placeholders: ``Stage.exact_step_probability`` and ``Stage.audit_prerejected`` of every DAMH chunk
+#: ``Stage.exact_step_probability`` and ``Stage.audit_prerejected`` of every DAMH chunk
 AUTO_EXACT_STEP_PROBABILITY = 0.05
 AUTO_AUDIT_PREREJECTED = 0.05
-#: S3: ``Stage.polyak_averaging`` of every DAMH chunk (sampler-side running mean of the received networks)
+#: ``Stage.polyak_averaging`` of every DAMH chunk (sampler-side running mean of the received networks)
 AUTO_POLYAK_AVERAGING = True
-#: S1: ``Stage.surrogate_error_model`` of every DAMH chunk (global Gaussian approximation-error model)
+#: ``Stage.surrogate_error_model`` of every DAMH chunk (global Gaussian approximation-error model)
 AUTO_SURROGATE_ERROR_MODEL = True
 #: default network of the automatic mode
 DEFAULT_NETWORK_HPARAMS: dict[str, Any] = {"hidden_layer_sizes": (64, 64), "activation": "silu",
@@ -187,12 +172,10 @@ class AutoPlan:
             "chunks": int(self.chunks),
             "stage_names": self.stage_names(),
             "proposal": repr(self.proposal) if self.proposal is not None else None,
-            # S2 settings of the DAMH chunks (None for a single MH stage)
+            # settings of the DAMH chunks (None for a single MH stage)
             "exact_step_probability": AUTO_EXACT_STEP_PROBABILITY if self.chunks else None,
             "audit_prerejected": AUTO_AUDIT_PREREJECTED if self.chunks else None,
-            # S3 setting of the DAMH chunks (None for a single MH stage)
             "polyak_averaging": AUTO_POLYAK_AVERAGING if self.chunks else None,
-            # S1 setting of the DAMH chunks (None for a single MH stage)
             "surrogate_error_model": AUTO_SURROGATE_ERROR_MODEL if self.chunks else None,
             "surrogate": _json_safe(self.surrogate),
             "conf_settings": _json_safe(dict(self.conf_settings)),
@@ -232,12 +215,12 @@ class AutoPlan:
                              f"T = {self.proposal.integration_time:g}, u ~ Uniform("
                              f"{1 - self.proposal.integration_time_jitter:g}, {1 + self.proposal.integration_time_jitter:g}) "
                              "per trajectory")
-            lines.append(f"  chunk safety (S2): exact random-walk step with probability {AUTO_EXACT_STEP_PROBABILITY:g}, "
+            lines.append(f"  chunk safety: exact random-walk step with probability {AUTO_EXACT_STEP_PROBABILITY:g}, "
                          f"audit of pre-rejected proposals with probability {AUTO_AUDIT_PREREJECTED:g} "
                          "(both spend evaluations of the chunk budget)")
-            lines.append(f"  chunk surrogate (S3): polyak_averaging={AUTO_POLYAK_AVERAGING} -- each chunk installs the "
+            lines.append(f"  chunk surrogate: polyak_averaging={AUTO_POLYAK_AVERAGING} -- each chunk installs the "
                          "running mean of the networks received in it (restarted per chunk)")
-            lines.append(f"  chunk surrogate likelihood (S1): surrogate_error_model={AUTO_SURROGATE_ERROR_MODEL} -- "
+            lines.append(f"  chunk surrogate likelihood: surrogate_error_model={AUTO_SURROGATE_ERROR_MODEL} -- "
                          "N(y; G~ + eps, Sigma_noise + Sigma_surr) from the surrogate's residuals on the snapshots"
                          + (" and the held-out set" if self.test_data_size else "")
                          + " (the exact likelihood is unchanged)")
@@ -320,8 +303,8 @@ def plan_auto(problem: "Problem", conf: "Configuration", *, budget: int | None, 
             raise ValueError(f"time_limit must be a positive finite number of seconds, got {time_limit!r}")
     for name, default in _LINEAGE_DEFAULTS.items():
         if (getattr(conf, name, default) or default) != default:
-            raise ValueError(f"{name}={getattr(conf, name)!r}: Auto is not a continuation (continue_sampling_auto does "
-                             f"not exist yet); leave {name} at its default")
+            raise ValueError(f"{name}={getattr(conf, name)!r}: Auto is not a continuation; "
+                             f"leave {name} at its default")
 
     d = int(problem.no_parameters)
     no_chains = 1 if local else int(conf.no_samplers)
@@ -362,15 +345,15 @@ def plan_auto(problem: "Problem", conf: "Configuration", *, budget: int | None, 
     if use_surrogate and not user_test_data and problem.solver_instance is None:
         notes.append("no held-out test data: the problem has a SolverSpec, so no rank but the solver processes "
                      "holds a solver to evaluate it (pass surrogate_test_data= to monitor the surrogate); the "
-                     "surrogate error model (S1) is estimated from the snapshots only")
+                     "surrogate error model is estimated from the snapshots only")
     if user_test_data and use_surrogate:
         notes.append("surrogate_test_data given: used as given, not subtracted from the budget")
     if local and use_surrogate and user_test_data:
         notes.append("the local runner does not monitor surrogate quality; the given held-out set is used for "
-                     "the surrogate error model (S1) only")
+                     "the surrogate error model only")
     elif local and use_surrogate and test_data_size:
         notes.append("the local runner does not monitor surrogate quality; the held-out set is used for the "
-                     "surrogate error model (S1) and saved (sampling_output/surrogate_test_data.npz) for a later run")
+                     "surrogate error model and saved (sampling_output/surrogate_test_data.npz) for a later run")
 
     # --- stages ---
     stages: list[Stage]

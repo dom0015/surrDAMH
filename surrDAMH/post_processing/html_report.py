@@ -2,14 +2,13 @@
 # -*- coding: utf-8 -*-
 """
 Report writers for one sampling run: the self-contained extended HTML report
-(``html_report_extended``) plus the legacy single-file report (``html_report``).
+(``html_report_extended``) plus a basic report (``html_report``).
 
-Split out of the former single-file ``surrDAMH/post_processing.py`` (WS9b).
-``SamplesReports(SamplesPlots)`` is the last link of the mixin chain combined into
+``SamplesReports(SamplesPlots)`` is the last link of the chain combined into
 :class:`surrDAMH.post_processing.Samples` in ``loading.py``
 (``SamplesStatistics`` -> ``SamplesPlots`` -> ``SamplesReports`` -> ``Samples``); it
 calls the plotting and statistics methods, and the base attributes/resolvers, through
-ordinary inheritance from ``SamplesPlots``.
+inheritance from ``SamplesPlots``.
 """
 
 from __future__ import annotations
@@ -128,20 +127,20 @@ class SamplesReports(SamplesPlots):
                 keys "name", "mean", "std", and optionally "coordinates".
             configuration (Any | None): Run configuration to render near the top of the report. If
                 None, the effective configuration recorded in ``run_manifest.json`` is used.
-            pool_mode_note (str | None): finding 2.7 -- when the caller has no live Solver
+            pool_mode_note (str | None): when the caller has no live Solver
                 on the reporting rank (``use_solvers_pool=True``), a short explanatory
                 note to show in place of the sections that need one (parameter names,
                 posterior field statistics) instead of silently falling back to generic
                 labels / an unexplained "not supplied" message.
             stages (list | None): the run's ``Stage`` objects (or dicts), rendered in the
                 "Sampling Stages" section. If None, the ``stages`` list recorded in
-                ``run_manifest.json`` is used (2026-09-21) -- for a lineage, every run's list.
+                ``run_manifest.json`` is used -- for a lineage, every run's list.
             selection_section (bool | None): append the "Selection and re-run" section (the
                 selection mask table, the excluded pairs, the selection file and the re-run
                 snippet) as the last section. ``None``: only when a selection is applied to
                 this ``Samples``; ``SamplingRun.write_report`` always passes ``True``.
             posterior (Samples | None): the chains that form the posterior, normally
-                ``self.posterior_view()`` (2026-10-09); ``None`` = ``self``. The per-stage sections
+                ``self.posterior_view()``; ``None`` = ``self``. The per-stage sections
                 (summary rows, per-stage moments/histograms/traces, acceptance, per-stage
                 autocorrelation, adaptation, per-stage observation histograms) show EVERY chain of
                 ``self``, each chain marked "in posterior" or "not in posterior (...)"; the pooled
@@ -149,10 +148,10 @@ class SamplesReports(SamplesPlots):
                 autocorrelation/ESS/CpUS/R-hat/correlation over the stages, combined observation
                 histograms) use ``posterior`` and skip the stages it has no chain of.
 
-        Lineage and selection: every stage and chain is shown (2026-10-09); for a lineage of
+        Lineage and selection: every stage and chain is shown; for a lineage of
         continued runs the configuration section lists its runs (and ``lineage_note``).
 
-        Layout (2026-09-21): every top-level section and every per-stage block is a
+        Layout: every top-level section and every per-stage block is a
         ``<details>`` element that is COLLAPSED when the file is opened; the "Expand all" /
         "Collapse all" buttons under the title and the table-of-contents links (which open the
         section they point into) are plain HTML + a few lines of inline JavaScript, the report
@@ -165,7 +164,7 @@ class SamplesReports(SamplesPlots):
             traces, autocorrelation, ESS, R-hat, correlation, best fits, observation
             histograms). The per-stage counters in section 1 and the acceptance-rate plot in
             4.1 come from ``notes``/``subchain_stats`` and are always whole-stage totals; the
-            report says so where it shows them (WS9b, finding P5).
+            report says so where it shows them.
         """
         import base64
         import json
@@ -227,7 +226,7 @@ class SamplesReports(SamplesPlots):
                 buf.seek(0)
                 return base64.b64encode(buf.read()).decode('utf-8')
             finally:
-                plt.close(fig)  # P8: also on the failure path
+                plt.close(fig)  # also on the failure path
 
         def get_configuration_items(config: Any | None) -> list[tuple[str, Any]]:
             if config is None:
@@ -271,7 +270,7 @@ class SamplesReports(SamplesPlots):
             if is_dataclass(spec):
                 items = {field.name: getattr(spec, field.name) for field in fields(spec)}
                 if is_dataclass(items.get("proposal")):
-                    # proposal spec (surrDAMH.proposals, 2026-09-21): same dict form as the manifest
+                    # proposal spec (surrDAMH.proposals): same dict form as the manifest
                     proposal = items["proposal"]
                     items["proposal"] = {"type": type(proposal).__name__,
                                          **{f.name: getattr(proposal, f.name) for f in fields(proposal)}}
@@ -310,12 +309,12 @@ class SamplesReports(SamplesPlots):
             return None
 
         def proposal_items(spec: dict) -> dict:
-            # the stage's proposal spec as a dict ({"type": ..., fields}); {} for a pre-2026-09-21
-            # manifest, whose stage dict carried proposal_type/adaptive/... at the top level
+            # the stage's proposal spec as a dict ({"type": ..., fields}); {} for a manifest
+            # whose stage dict has no "proposal" entry
             proposal = spec.get("proposal")
             return dict(proposal) if isinstance(proposal, dict) else {}
 
-        # -- carry-over subsection of "5. Proposal Adaptation" (2026-09-21) ------------------
+        # -- carry-over subsection of "5. Proposal Adaptation" ------------------
         def param_label(index: int) -> str:
             return par_names[index] if par_names and index < len(par_names) else f"p{index}"
 
@@ -407,7 +406,7 @@ class SamplesReports(SamplesPlots):
                     parts.extend(pair_rows)
             elif "beta" in carried_stage:
                 parts.extend(scalar_table([("beta", carried_stage["beta"])]))
-            elif "beta_generalized" in carried_stage:  # generalized pCN (2026-11-24)
+            elif "beta_generalized" in carried_stage:  # generalized pCN
                 rows = [("beta (generalized pCN)", carried_stage["beta_generalized"])]
                 if "beta_generalized_reference" in carried_stage:
                     # an identifier, not a tuned value: the hex form names sampling_output/reference_cov_<hex>.npy
@@ -416,7 +415,7 @@ class SamplesReports(SamplesPlots):
                 parts.extend(scalar_table(rows))
             elif "step_size" in carried_stage:
                 rows = [("step_size", carried_stage["step_size"])]
-                if "dual_averaging" in carried_stage:  # C1: the recursion state a later stage may continue
+                if "dual_averaging" in carried_stage:  # the recursion state a later stage may continue
                     m, _h_bar, _log_eps_bar, _mu = np.asarray(carried_stage["dual_averaging"], dtype=float).ravel()
                     rows.append(("dual-averaging updates m (mean over chains)", float(m)))
                 parts.extend(scalar_table(rows))
@@ -426,7 +425,7 @@ class SamplesReports(SamplesPlots):
                 parts.extend(scalar_table([(key, value) for key, value in carried_stage.items()
                                           if np.asarray(value).ndim == 0]))
             if "posterior_statistics" in carried_stage:
-                # C1 (2026-10-11): the chain's persistent posterior statistics, pooled over the chains
+                # the chain's persistent posterior statistics, pooled over the chains
                 vector = np.asarray(carried_stage["posterior_statistics"], dtype=float).ravel()
                 d_stat = int(round((-1 + np.sqrt(1 + 4 * (vector.size - 1))) / 2))
                 n_stat = int(round(vector[0]))
@@ -455,7 +454,7 @@ class SamplesReports(SamplesPlots):
         configuration_items = get_configuration_items(configuration)
         configuration_source = "the configuration object passed to this report"
         if not configuration_items:
-            # WS9 bullet 5: without an explicit object, report the EFFECTIVE configuration
+            # Without an explicit object, report the EFFECTIVE configuration
             # the run recorded for itself.
             configuration_items = sorted((manifest.get("configuration") or {}).items())
             configuration_source = "sampling_output/run_manifest.json"
@@ -532,7 +531,7 @@ class SamplesReports(SamplesPlots):
             html_parts.append('        <p class="description" style="color: orange;">No configuration was '
                               'recorded for this run and none was passed to the report.</p>')
         if len(output_dirs) > 1:
-            # 2026-10-08: a lineage of continued runs (Samples(include_previous=...))
+            # a lineage of continued runs (Samples(include_previous=...))
             html_parts.append('        <h3>Lineage</h3>')
             html_parts.append(f'        <p class="description">This report combines {len(output_dirs)} runs, '
                               'each continuing the previous one (SamplingRun.continue_sampling); the '
@@ -560,7 +559,7 @@ class SamplesReports(SamplesPlots):
                               'unverified in its manifest.</p>')
         html_parts.append('    </details>')
 
-        # Sampling stages specification (2026-09-21): one column per stage of the RUN, one row
+        # Sampling stages specification: one column per stage of the RUN, one row
         # per Stage field, in Stage's own field order; '*' marks the posterior-/acceptance-rate-
         # affecting fields exactly as Stage.describe() does.
         html_parts.extend(section_open("stages", "Sampling Stages"))
@@ -652,7 +651,7 @@ class SamplesReports(SamplesPlots):
         html_parts.append('        <p class="description">The posterior mean represents the expected value of each parameter, ')
         html_parts.append('        while the covariance matrix shows the variance and correlation structure among parameters.</p>')
         if par_names is None and pool_mode_note:
-            # finding 2.7: par_names normally comes from the live Solver; explain the
+            # par_names normally comes from the live Solver; explain the
             # generic "Parameter N" labels below instead of leaving it unexplained.
             html_parts.append(f'        <p class="description" style="color: orange;">{escape(pool_mode_note)} '
                               'Parameter names below fall back to generic labels ("Parameter N").</p>')
@@ -711,9 +710,6 @@ class SamplesReports(SamplesPlots):
             html_parts.append('        <p class="description">Skipped in the lightweight report because full histograms require concatenating very large sample arrays.</p>')
             html_parts.append('        <h3>2.3 One-dimensional Marginal Histograms</h3>')
             html_parts.append('        <p class="description">Skipped in the lightweight report because all marginals for this run are too memory-intensive.</p>')
-        # (a commented-out "2.3 Chain Traces / 2.4 Cumulative Averages" block used to sit here
-        #  as a bare string literal; both plots are produced per stage in section 3 and the
-        #  dead copy -- which also held two bare `except:` clauses -- was removed in WS9b.)
         # 2.5 Best fits
         html_parts.append('        <div id="best_fits">')
         html_parts.append('        <h3>2.5 Best-fit Analysis</h3>')
@@ -780,7 +776,7 @@ class SamplesReports(SamplesPlots):
                 except Exception as e:
                     html_parts.append(f'        <p class="description" style="color: orange;">Field statistics unavailable: {str(e)}</p>')
         elif pool_mode_note:
-            # finding 2.7: distinguish "no live Solver to compute these from" from the
+            # distinguish "no live Solver to compute these from" from the
             # generic "nothing was supplied" case below.
             html_parts.append(f'        <p class="description" style="color: orange;">{escape(pool_mode_note)}</p>')
         else:
@@ -1088,7 +1084,7 @@ class SamplesReports(SamplesPlots):
             html_parts.append('        <p class="description">Omitted in the lightweight report.</p>')
             html_parts.append('    </details>')
 
-        # 5. PROPOSAL ADAPTATION (2026-09-21): per adaptive stage, the per-period trace written to
+        # 5. PROPOSAL ADAPTATION: per adaptive stage, the per-period trace written to
         # adaptive_stats/<stage>/rank%04d.csv (docs/outputs.md). Cheap (one row per period), so it
         # is produced in the lightweight report too.
         html_parts.extend(section_open("adaptation", "5. Proposal Adaptation"))
@@ -1099,8 +1095,8 @@ class SamplesReports(SamplesPlots):
                           'started from). Random walk: log_sigma (Robbins-Monro log-scale), trace_C_over_d and shrinkage_delta of the '
                           'installed covariance estimate (NaN before the warm-up count is reached); pCN: beta; Hamiltonian family: the '
                           'leapfrog log_step_size and its dual-averaged log_step_size_bar. In a DAMH stage every proposal is fed the '
-                          'sub-chain\'s own per-step acceptance against the surrogate (the random walk and pCN since 2026-10-10; before, '
-                          'the overall outer acceptance). Values are shown as logged, i.e. on the log scale '
+                          'sub-chain\'s own per-step acceptance against the surrogate. '
+                          'Values are shown as logged, i.e. on the log scale '
                           f'where the proposal adapts on the log scale.{escape(chains_note)}</p>')
         adaptive_blocks = 0
         for stage_idx in stages_to_disp:
@@ -1111,7 +1107,7 @@ class SamplesReports(SamplesPlots):
             carry = self.carry_over[stage_idx] if stage_idx < len(self.carry_over) else None
             proposal = proposal_items(spec)
             declared_adaptive = proposal.get("adaptive", spec.get("adaptive", False))
-            # C1: every stage writes a carry_over file (the posterior statistics); only one with
+            # every stage writes a carry_over file (the posterior statistics); only one with
             # proposal keys marks an adaptive stage
             carry_has_proposal = carry is not None and bool(set(carry[0]) - {"posterior_statistics",
                                                                               "posterior_statistics_n_seen"})
@@ -1251,7 +1247,7 @@ class SamplesReports(SamplesPlots):
         html_parts.append('    })();')
         html_parts.append('    </script>')
         if selection_section:
-            # 2026-10-08: the last section (after the script, like the best-fit visualization
+            # the last section (after the script, like the best-fit visualization
             # block SamplingRun.write_report inserts -- that one goes in front of this one)
             html_parts.extend(self._selection_section_html(posterior, user_note))
         html_parts.append('</body>')
@@ -1269,7 +1265,7 @@ class SamplesReports(SamplesPlots):
 
     def chains_in_posterior(self, posterior: "SamplesReports | None" = None) -> List[str]:
         """Per stage: ``"<chains in the posterior>/<all chains>"`` (e.g. ``"2/4"``); ``posterior``
-        defaults to ``self.posterior_view()`` (2026-10-09)."""
+        defaults to ``self.posterior_view()``."""
         if posterior is None:
             posterior = self.posterior_view()
         return [f"{len(posterior.chain_indices[stage])}/{self.no_chains_original[stage]}"
@@ -1293,7 +1289,7 @@ class SamplesReports(SamplesPlots):
 
     def _selection_user_note(self) -> List[str]:
         """The boxed "how to change the posterior" note (top of section 2 and of the selection
-        section, 2026-10-09): the selection file and the re-run command, verbatim. Mentions
+        section): the selection file and the re-run command, verbatim. Mentions
         ``drop_first_rows`` only when the selection actually has that (optional, expert) entry."""
         import json
         from html import escape
@@ -1318,8 +1314,8 @@ class SamplesReports(SamplesPlots):
                 '        </div>']
 
     def _selection_section_html(self, posterior: "SamplesReports", user_note: List[str]) -> List[str]:
-        """The "Selection and re-run" section of ``html_report_extended`` (2026-10-08; 2026-10-09:
-        the mask selects the posterior only, every chain stays in the report)."""
+        """The "Selection and re-run" section of ``html_report_extended`` (the mask selects the
+        posterior only, every chain stays in the report)."""
         import json
         from html import escape
         parts = ['    <details class="section" id="selection">',
@@ -1392,7 +1388,7 @@ class SamplesReports(SamplesPlots):
 
     def _stage_flag(self, name: str, flag: str) -> bool:
         """``Stage.is_excluded``/``Stage.burn_in`` (``flag``) of stage ``name``, from the run
-        manifest(s) (the selection file no longer carries these since 2026-10-09)."""
+        manifest(s)."""
         for spec in getattr(self.run_data, "stage_specs", None) or []:
             if spec.get("name") == name:
                 return bool(spec.get(flag, False))

@@ -2478,3 +2478,39 @@ complete; robust pre-rejects ~70 %, fast ~20 %; posterior means differ at the Mo
     `stage_counters` is written only by the local runner.
     (f) Environment: the manifest records `surrdamh_version: "0.2.0"` (stale package metadata in
     `/dolfinx-env`; `pip install -e .` fixes it; `setup.py` says 2.0.0).
+
+46. **Comments, docstrings and message texts cleaned for the release (2026-12-21, author request: "already on
+    this branch").** All 59 library files + the example solvers: development history removed (dates, plan and
+    finding codes, references to these notes, to the unpublished paper, to studies and tests; "used to" /
+    "formerly" wording), docstrings shortened to the current behaviour, the experimental options and the
+    automatic mode marked "(experimental)" with every exactness / ergodicity / theory claim removed, the old
+    "Created on ... @author" editor headers removed. Library: 21332 -> 20826 lines (1255 insertions, 1768
+    deletions). Six agents (three Opus: `modules/proposals.py`, `modules/algorithms.py`, the public API
+    files; three Sonnet), one brief, every report read; **proof that no code changed:** a checker
+    (`scratchpad/sweep/check_code_unchanged.py`: the AST without docstrings is compared with commit a9e1146,
+    string literals listed separately; self-tested on a deliberate code change) prints STRUCTURE IDENTICAL for
+    all 64 files. **Changed string literals = message texts only (25):** `proposals.py` 2 ("see note 30 §4",
+    "note 32 §1.2" removed), `stages.py` 4 ("(WS7)", "the paper's rule" x2, and "a bias has been measured" ->
+    "can bias the samples", with `tests/unit/test_describe.py` adapted), `auto.py` 7 (plan notes: "(S1)",
+    "(S2)", "(S3)", "continue_sampling_auto does not exist yet"), `modules/communication.py` 2 ("(finding
+    2.9)"), `modules/run_data.py` 6 ("author decision 6, 2026-09-17", "decision 6", "old manual
+    continuation"), `modules/proposals.py` 1 ("(G5)"), `post_processing/selection.py` 1 (date),
+    `post_processing/statistics.py` 1 ("decision 6"), `post_processing/html_report.py` 1 (report text of
+    section 5: the sentence with a date; the HTML report text changes there). No manifest key, CSV column
+    or file name changed.
+    Docstrings that contradicted the code, corrected: Auto fast mode T = 3.0 (docstring said pi/2), Auto
+    warm-up is burn-in (docstring: "excluded"), `write_report` catches only `visualize_solution()` errors,
+    `RunData.carry_over` / `Samples.load_carry_over` (every stage writes it), the number of columns of
+    `installations`, `SolverSpecExampleNonlinear` (2 parameters), `Hamiltonian.__init__` (gradients are set by
+    `set_gradient_functions`), the stale `Stage.adaptive=True` comment in `configuration.py`.
+    Kept on purpose: the maintainer mathematics of the proposals and the MPI protocol-order comments (present
+    tense), published references, "bit for bit" where it describes present behaviour, the variable names
+    with plan codes (`_S2_FIELDS`, `S2_NOTES_COLUMNS`), `LEGACY_SURROGATE_TYPE_NAMES` and the `legacy_keys`
+    map (code).
+    **Code oddities seen, NOT changed (candidates for the release clean-up):** three unused functions in
+    `modules/tools.py` (`generate_surrogate_test_data`, `compute_test_log_posterior`,
+    `normalized_weights_from_log_posterior`); `modules/Gaussian_process.py` used only by a test; an
+    unreachable line after `raise NotImplementedError` in
+    `algorithms._compute_surrogate_log_likelihood_gradient`; `"mpi_pull"` "reserved and not implemented yet";
+    tests still carry history in their own comments (tests are not part of the release).
+    Not cleaned: `toy_examples/solver_examples/bimodal*.py` and the other files that do not go to the release.

@@ -7,9 +7,8 @@ from surrDAMH.solver_specification import SolverSpec
 
 # Every spec below passes "solver_examples/solver_examples.py", i.e. a path relative to the
 # working directory -- which is why the toy examples must be run from inside toy_examples/.
-# super().__init__ (rather than assigning the four attributes directly) makes SolverSpec's
-# __post_init__ run, so the path is stored absolute and the spawned solver children get an
-# absolute path through the broadcast spec (finding M18, WS5).
+# super().__init__ makes SolverSpec's __post_init__ run, so the path is stored absolute and the
+# spawned solver children get an absolute path through the broadcast spec.
 
 
 class SolverSpecExample1(SolverSpec):
@@ -47,7 +46,7 @@ class SolverSpecExample2(SolverSpec):
 
 class SolverSpecExampleNonlinear(SolverSpec):
     """
-    no_parameters = 4, no_observation = 1
+    no_parameters = 2, no_observation = 1
     parameters = [x,y]
     coef = [a1,b1,c1,a2,b2,c2]
     observation = min(a1*x+b1*y+c1,a2*x+b2*y+c2)

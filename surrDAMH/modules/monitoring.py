@@ -3,13 +3,8 @@
 """
 Utilities for writing sampler outputs to CSV files.
 
-This module intentionally stays separate from ``modules/algorithms.py`` so that
+This module is separate from ``modules/algorithms.py`` so that
 sampling logic is not mixed with file-management details.
-
-TODO:
-- If post-processing/output grows further, consider separating the low-level CSV
-  writer from the higher-level sampling-output organization.
-- Consider a more explicit output schema object instead of free-form row lists.
 """
 
 from __future__ import annotations
@@ -29,9 +24,9 @@ class CsvWriter:
     def __init__(self, dirname: str, basename: str, header: list[str] | None = None) -> None:
         path = os.path.join(dirname, basename)
         os.makedirs(dirname, exist_ok=True)
-        # buffering=1 == line-buffered (G6): every completed row reaches the file system as
+        # buffering=1 == line-buffered: every completed row reaches the file system as
         # soon as it is written, so a run that is still going (or was killed) can be inspected
-        # and post-processed. Content is unchanged; the cost is one write() syscall per row.
+        # and post-processed. The cost is one write() syscall per row.
         self._file = open(path, "w", buffering=1)
         self._writer = csv.writer(self._file)
         if header is not None:
@@ -85,7 +80,7 @@ class SamplingOutputMonitor:
             writer.close_file()
 
 
-# Backward-friendly aliases in case old names are still referenced internally.
+# Short aliases.
 Writer = CsvWriter
 Monitor = SamplingOutputMonitor
 

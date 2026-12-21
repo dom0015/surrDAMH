@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-Created on Tue Oct 29 14:55:37 2019
-
-@author: simona
-"""
-
 import os
 import sys
 from collections import deque
@@ -24,7 +18,7 @@ _undeclared_sizes_warned = False
 
 def check_declared_solver_sizes(declared, conf: Configuration, solver_id: int, solver_spec: SolverSpec) -> None:
     """
-    C2 (2026-10-08): compare the ``(no_parameters, no_observations)`` declared by each rank of a
+    Compare the ``(no_parameters, no_observations)`` declared by each rank of a
     spawned solver with ``conf``; ``ValueError`` on a mismatch (the pool's ``_run_role`` turns it
     into a job-wide abort). Sizes a solver does not declare (``None``) are not checked; that
     prints one warning per process.
@@ -72,7 +66,7 @@ class CommunicationWithChild:
         self.tag = 0
         self.received_data = np.zeros((conf.no_observations,))
         self.comm.bcast(child_payload(conf, solver_spec), root=MPI.ROOT)
-        # C2 (2026-10-08): every child rank reports the sizes its solver declares (matching
+        # every child rank reports the sizes its solver declares (matching
         # gather in process_CHILD.py, right after get_solver_from_spec)
         declared = self.comm.gather(None, root=MPI.ROOT)
         check_declared_solver_sizes(declared, conf, solver_id, solver_spec)
@@ -105,7 +99,7 @@ def run_SOLVER(conf: Configuration, solver_spec: SolverSpec):
 
     comm_with_child = []
     for i in range(conf.no_solvers):
-        # path only; Solver.output_dir creates the directory on first use (2026-09-22)
+        # path only; Solver.output_dir creates the directory on first use
         solver_output_dir = os.path.join(conf.output_dir, "solver_output", "rank{}".format(i))
         comm_with_child.append(CommunicationWithChild(conf=conf, solver_spec=solver_spec,
                                                       solver_output_dir=solver_output_dir, solver_id=i))
@@ -126,7 +120,7 @@ def run_SOLVER(conf: Configuration, solver_spec: SolverSpec):
         rank_dest = occupied_by_source[i]
         # answer the sampler with a pickled [observations, solver_tag] payload, tagged with the
         # sampler's own request tag; solver_tag may be negative (solver error) and must never be
-        # used as an MPI tag (finding 2.4)
+        # used as an MPI tag
         comm_world.send([sent_data.copy(), solver_tag], dest=rank_dest, tag=occupied_by_tag[i])
         sampler_can_send[samplers_rank == rank_dest] = True
 
@@ -152,11 +146,10 @@ def run_SOLVER(conf: Configuration, solver_spec: SolverSpec):
                     # nothing else will come from this sampler until completion of this request
         return received_any
 
-    # findings 4.2/M11: the loop below is otherwise a pure busy-wait on Iprobe/Iprobe-with-child and
-    # pegs a core at 100% while every child is still computing. did_something tracks whether an
-    # iteration did any real work; the throttle yields the core only once the loop has been idle
-    # for a while (see ServiceLoopThrottle). No message is sent, received or reordered because of
-    # this, and a busy pool spins exactly as it did before.
+    # The loop below would otherwise busy-wait on Iprobe and pin a core at 100% while every child
+    # is computing. did_something tracks whether an iteration did any real work; the throttle
+    # yields the core only once the loop has been idle for a while (see ServiceLoopThrottle). It
+    # does not send, receive or reorder any message, and a busy pool spins without delay.
     throttle = ServiceLoopThrottle()
 
     while any(sampler_is_active):  # while at least 1 sampling algorithm is active

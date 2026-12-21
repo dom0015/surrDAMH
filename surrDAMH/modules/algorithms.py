@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-Created on Tue Oct 22 15:00:39 2019
-
-@author: simona
-"""
-
 import time
 import warnings
 from dataclasses import dataclass
@@ -31,35 +25,33 @@ from surrDAMH.solvers import check_observations_shape
 from surrDAMH.stages import Stage
 
 #: ``Sample.solver_tag`` of a proposal that was never handed to the solver because its
-#: parameters are not all finite (2026-09-20, see ``AlgorithmBase._reject_nonfinite_proposal``).
+#: parameters are not all finite (see ``AlgorithmBase._reject_nonfinite_proposal``).
 SOLVER_TAG_NONFINITE_PROPOSAL = -2
 #: ``Sample.solver_tag`` of a proposal that was never evaluated (neither solver nor surrogate)
-#: because it lies outside the prior bound ``Problem(prior_bound=R)`` (S0, 2026-10-09, see
+#: because it lies outside the prior bound ``Problem(prior_bound=R)`` (see
 #: ``AlgorithmBase._reject_out_of_bounds_proposal``).
 SOLVER_TAG_OUT_OF_BOUNDS = -3
-#: S2 (2026-10-09): an audited pre-rejected proposal whose exact log-likelihood exceeds the
-#: surrogate's by more than this many nats is counted in ``notes`` as ``audit_hidden`` -- the
-#: surrogate hid a region of high exact posterior there (note 22 §4, the P6 statistic).
+#: An audited pre-rejected proposal whose exact log-likelihood exceeds the surrogate's by more
+#: than this many nats is counted in ``notes`` as ``audit_hidden`` (the surrogate hid a region
+#: of high exact posterior there).
 AUDIT_HIDDEN_NATS = 5.0
-#: ``state_type`` of a ``raw_data`` row written by the audit of a pre-rejected proposal (S2).
+#: ``state_type`` of a ``raw_data`` row written by the audit of a pre-rejected proposal.
 STATE_TYPE_AUDITED = "audited"
-#: ``notes`` columns appended by S2 (after ``out_of_bounds``); readers select columns by name.
+#: ``notes`` columns of the exact step and the audit (after ``out_of_bounds``); readers select columns by name.
 S2_NOTES_COLUMNS: tuple[str, ...] = ("exact_steps", "exact_accepted", "audited", "audit_hidden")
-#: notes column appended by S3 (2026-10-09): ``counter_polyak_updates`` of the stage
+#: ``notes`` column: ``counter_polyak_updates`` of the stage
 S3_NOTES_COLUMNS: tuple[str, ...] = ("polyak_updates",)
-#: notes column appended by C3 (2026-10-12) ONLY when the stage proposal (or a mixture/block
-#: component) tempers its trajectories: trajectories too short to temper (``n_t = 0``)
+#: ``notes`` column written ONLY when the stage proposal (or a mixture/block component) tempers
+#: its trajectories: trajectories too short to temper (``n_t = 0``)
 C3_NOTES_COLUMNS: tuple[str, ...] = ("tempered_skipped",)
-#: ``subchain_stats`` column appended LAST (after ``kernel``; note 32, D-32-3, 2026-10-13) ONLY when
-#: the stage proposal is a ``Mixture`` (``BlockProposal`` with ``is_mixture``): the index of the
-#: component drawn for that outer iteration (it proposed the whole sub-chain), ``-1`` on an
-#: exact-step row (S2: the exact step's own random walk proposed, not a component; the draw made
-#: before the kernel choice is unused there). Every other stage's file -- also a ``Block`` stage's,
-#: pinned by ``test_fixed_block_runs_are_byte_identical_to_before_c2`` -- is unchanged; select by name.
+#: ``subchain_stats`` column written LAST (after ``kernel``) ONLY when the stage proposal is a
+#: ``Mixture`` (``BlockProposal`` with ``is_mixture``): the index of the component drawn for that
+#: outer iteration (it proposed the whole sub-chain), ``-1`` on an exact-step row (the exact
+#: step's own proposal proposed, not a component). Select columns by name.
 COMPONENT_SUBCHAIN_STATS_COLUMNS: tuple[str, ...] = ("component",)
-#: ``notes`` columns appended LAST (2026-10-23, paper §6.5) ONLY when ``Stage.installation`` is set:
-#: committed installs during the stage and versions received from the provider during the stage
-#: (both without the stage-start one); every other stage's file is unchanged.
+#: ``notes`` columns written LAST ONLY when ``Stage.installation`` is set: committed installs
+#: during the stage and versions received from the provider during the stage (both without the
+#: stage-start one).
 INSTALLATION_NOTES_COLUMNS: tuple[str, ...] = ("installations", "versions_received")
 #: header of ``installations/<stage>/rank%04d.csv`` (written only when ``Stage.installation`` is set):
 #: one row per committed install during the stage; ``collector_version`` = ``Evaluator.version`` of
@@ -71,7 +63,7 @@ VERSIONS_COLUMNS: tuple[str, ...] = ("iteration", "version", "collector_version"
 
 
 def _evaluator_version(evaluator) -> int:
-    """``Evaluator.version`` of a received evaluator as an int for the CSVs (2026-10-23); ``-1`` if
+    """``Evaluator.version`` of a received evaluator as an int for the CSVs; ``-1`` if
     none, not a number, or not finite (a user evaluator may carry anything under that name)."""
     try:
         version = float(getattr(evaluator, "version", None))
@@ -82,7 +74,7 @@ def _evaluator_version(evaluator) -> int:
 
 def check_initial_sample_in_box(prior: Distribution, parameters: npt.NDArray, chain: str) -> None:
     """
-    Start-up check of the bounded prior (S0): ``parameters`` (an initial chain state, internal
+    Start-up check of the bounded prior: ``parameters`` (an initial chain state, internal
     space) must lie in ``prior.internal_box`` (set by ``Problem``; ``None`` = unbounded).
 
     Raises:
@@ -122,7 +114,7 @@ class Sample:
     #                                   NaN-filled. Reserved by the library as well.
     # A failed sample gets ``log_likelihood = -inf`` (``_compute_log_posterior_terms``) with a
     # finite ``log_prior``, so it is always rejected, and ``_handle_rejection`` does not forward
-    # it to the surrogate collector (items B4/C2/C3). A failed INITIAL sample is a fatal error
+    # it to the surrogate collector. A failed INITIAL sample is a fatal error
     # (``_prepare_run`` raises), because the chain could never leave it.
     solver_tag: int = 0
 
@@ -166,12 +158,11 @@ def sample_carried_to_next_stage(sample: Sample, finished_stage: Stage) -> Sampl
     After a ``use_only_surrogate`` stage the chain state carries SURROGATE observations and
     log-likelihood. Keeping them would make the next (exact) stage compare an exact ``log L(y)``
     against a surrogate ``log L(x)`` in its first acceptance ratio, and write a surrogate
-    log-posterior in its first output row (finding A11). The model-dependent terms are therefore
-    dropped here so that ``AlgorithmBase._prepare_run`` re-evaluates the state with the full
-    model - one extra solver call per chain and per such stage boundary. ``log_prior`` does not
-    depend on the model and is kept (it is recomputed anyway).
+    log-posterior in its first output row. The model-dependent terms are therefore dropped so
+    that ``AlgorithmBase._prepare_run`` re-evaluates the state with the full model (one extra
+    solver call per chain and per such stage boundary). ``log_prior`` is kept.
 
-    Used identically by ``process_SAMPLER.run_SAMPLER`` and ``runner_local.run_local``.
+    Used by ``process_SAMPLER.run_SAMPLER`` and ``runner_local.run_local``.
     """
     if not finished_stage.use_only_surrogate:
         return sample
@@ -187,8 +178,7 @@ class AlgorithmBase:
     """
     One sampling stage of one chain: proposal + acceptance test + output writing.
 
-    ``multiplicity`` column of ``samples/<stage>/rank%04d.csv`` (A30, decided 2026-09-17):
-    a state's row
+    ``multiplicity`` column of ``samples/<stage>/rank%04d.csv``: a state's row
     carries ``1 + counter_rejected_current`` -- the state itself plus the proposals rejected
     from it -- EXCEPT for the first row of a stage whose initial state was already written by
     the preceding stage (``initial_sample_is_carried_over=True``, set by both runners for every
@@ -197,7 +187,7 @@ class AlgorithmBase:
     exactly once across the concatenated stages; such a row may have multiplicity 0.
 
     The same word is used for the snapshot payload sent to the collector
-    (``[parameters, observations, multiplicity]``, WS6): ``1 + rejections`` for a state that
+    (``[parameters, observations, multiplicity]``): ``1 + rejections`` for a state that
     was left, ``0`` for a rejected proposal. What the surrogate updater does with it is
     decided by its ``weighting`` option, see ``surrDAMH.surrogates.parent.Updater``.
     """
@@ -211,22 +201,22 @@ class AlgorithmBase:
                  posterior_statistics: PosteriorStatistics | None = None,
                  installation_seed: int | None = None) -> None:
         """
-        ``seed`` seeds the acceptance stream (``seed0 + 2``). ``exact_step_seed`` (S2) seeds the
+        ``seed`` seeds the acceptance stream (``seed0 + 2``). ``exact_step_seed`` seeds the
         stream of the DAMH exact-step choice and of the audit draws (``seed0 + 4``; default:
         derived from ``seed`` by the same offsets); ``exact_proposal`` is the exact step's own
         proposal, required by a DAMH stage with ``exact_step_probability > 0`` (both runners build
-        it with ``proposal_builder.build_exact_step_proposal``). Nothing is drawn from the S2
-        stream unless one of the two S2 stage fields is > 0.
+        it with ``proposal_builder.build_exact_step_proposal``). Nothing is drawn from this
+        stream unless ``exact_step_probability`` or ``audit_prerejected`` is > 0.
 
-        ``posterior_statistics`` (C1, 2026-10-11) is the chain's ONE persistent
-        ``PosteriorStatistics`` (the runners pass the object carried from the previous stages, or a
-        fresh one; ``None`` = a fresh one). The algorithm updates it with the post-decision chain
-        state once per OUTER iteration -- MH, DAMH delayed-acceptance and pre-rejected iterations,
-        S2 exact steps -- after the accept/reject decision and BEFORE the proposal's ``adapt()``;
-        an adaptive random walk built with the same object only reads it.
+        ``posterior_statistics`` is the chain's ONE persistent ``PosteriorStatistics`` (the
+        runners pass the object carried from the previous stages; ``None`` = a fresh one). The
+        algorithm updates it with the post-decision chain state once per OUTER iteration -- MH,
+        DAMH delayed-acceptance and pre-rejected iterations, exact steps -- after the
+        accept/reject decision and BEFORE the proposal's ``adapt()``; an adaptive random walk
+        built with the same object only reads it.
 
-        ``installation_seed`` (2026-10-23, paper §6.5) seeds the stream of the randomised-installation
-        coins (``seed0 + 6``; default: derived from ``seed`` like ``exact_step_seed``). Nothing is
+        ``installation_seed`` seeds the stream of the randomised-installation coins
+        (``seed0 + 6``; default: derived from ``seed`` like ``exact_step_seed``). Nothing is
         drawn from it unless ``Stage.installation`` is a ``RandomisedInstallation``; then exactly one
         uniform per outer iteration ``i >= 1`` (``_randomised_installation_step``).
         """
@@ -253,14 +243,14 @@ class AlgorithmBase:
         self.counter_rejected_current = 0
         # how many times _refresh_surrogate_evaluator_if_needed really replaced the evaluator
         self.counter_evaluator_refreshes = 0
-        # non-finite proposals rejected without any model evaluation (2026-09-20, item A);
+        # non-finite proposals rejected without any model evaluation;
         # counted for the outer chain and for every sub-chain step of a DAMH stage
         self.counter_nonfinite_proposals = 0
         self._nonfinite_proposal_warning_emitted = False
-        # evaluators that were refused because they predicted non-finite values (item D)
+        # evaluators that were refused because they predicted non-finite values
         self.counter_nonfinite_evaluators = 0
         self._nonfinite_evaluator_warning_emitted = False
-        # bounded prior (S0, 2026-10-09): (lower, upper) in the internal space, set by Problem on
+        # bounded prior: (lower, upper) in the internal space, set by Problem on
         # the internal prior; None = unbounded. Proposals outside are rejected unevaluated and
         # counted here (outer chain and every sub-chain step of a DAMH stage).
         self.internal_box = getattr(self.prior, "internal_box", None)
@@ -268,14 +258,14 @@ class AlgorithmBase:
         # DAMH: the evaluator changed but no sub-chain step has re-scored the chain state with
         # it yet (every step of that sub-chain was non-finite or out of bounds)
         self._surrogate_rescore_pending = False
-        # A30: was the initial state of this stage already written (and counted) by the
+        # was the initial state of this stage already written (and counted) by the
         # previous stage? If so, its row here must not add the state itself again.
         self.initial_sample_is_carried_over = initial_sample_is_carried_over
         self._first_state_row_pending = True
         self.proposed: Sample
         self._generator = np.random.RandomState(seed)
-        # S2 (2026-10-09): exact step + audit of pre-rejected proposals (DAMH only). Creating the
-        # RandomState draws nothing; it is drawn from only when a S2 field is > 0.
+        # exact step + audit of pre-rejected proposals (DAMH only). Creating the RandomState
+        # draws nothing; it is drawn from only when one of the two stage fields is > 0.
         if exact_step_seed is None:
             exact_step_seed = int(seed) - ALGORITHM_SEED_OFFSET + EXACT_STEP_SEED_OFFSET
         self.exact_step_seed = int(exact_step_seed)
@@ -285,7 +275,7 @@ class AlgorithmBase:
         self.counter_exact_accepted = 0
         self.counter_audited = 0
         self.counter_audit_hidden = 0
-        # S3 (2026-10-09), Stage.polyak_averaging: number k of evaluators averaged into the
+        # Stage.polyak_averaging: number k of evaluators averaged into the
         # installed one in this stage, and their running mean (Evaluator.averageable_state). Both
         # live in this instance = one stage of one chain, so every stage starts again from k = 0.
         self.counter_polyak_updates = 0
@@ -294,7 +284,7 @@ class AlgorithmBase:
         # the evaluator last RECEIVED from the provider (the installed one is its average when
         # polyak_averaging is on, the same object otherwise)
         self._last_received_evaluator = None
-        # Installation rules (2026-10-23, paper §6.5, Stage.installation). Creating the RandomState
+        # Installation rules (Stage.installation). Creating the RandomState
         # draws nothing; it is drawn from only under a RandomisedInstallation.
         self.installation = getattr(stage, "installation", None)
         self._randomised_rule = isinstance(self.installation, RandomisedInstallation)
@@ -309,13 +299,13 @@ class AlgorithmBase:
         self.counter_versions_received = 0
         self._current_iteration = 0  # outer iteration in progress, for the installations rows
         if self._randomised_rule:
-            # the adaptive sub-chain parameters change only at installs (paper §6.5 step (4)); the
-            # proposals keep running their recursions and apply them in apply_pending_adaptation()
+            # the adaptive sub-chain parameters change only at installs; the proposals keep
+            # running their recursions and apply them in apply_pending_adaptation()
             for prop in (self.proposal, self.exact_proposal):
                 set_deferred = getattr(prop, "set_deferred_adaptation", None)
                 if set_deferred is not None:
                     set_deferred(True)
-        # S1 (2026-10-09), Stage.surrogate_error_model: the likelihood every SURROGATE log-likelihood
+        # Stage.surrogate_error_model: the likelihood every SURROGATE log-likelihood
         # (and its gradient) of this stage uses. It is the exact likelihood object itself unless the
         # flag is on, the likelihood is a Normal and the installed evaluator carries an error_model;
         # then corrected_likelihood(likelihood, evaluator.error_model), rebuilt at every install.
@@ -332,13 +322,13 @@ class AlgorithmBase:
             stage=stage,
             basename="rank" + str(self.rank_world).zfill(4) + ".csv",
         )
-        # output format v2: the header is written when (and only when) the file is created.
+        # the header is written when (and only when) the file is created.
         self.no_parameters = int(self.conf.no_parameters)
         self.no_observations = int(self.conf.no_observations)
-        self._observations_shape_checked = False  # C3, see _evaluate_sample
+        self._observations_shape_checked = False  # see _evaluate_sample
         self.monitor.set_header("samples", samples_columns(self.no_parameters))
         self.monitor.set_header("raw_data", raw_data_columns(self.no_parameters, self.no_observations))
-        if self.installation is not None:  # 2026-10-23: the files exist (header) whenever a rule is set
+        if self.installation is not None:  # the files exist (header) whenever a rule is set
             self.monitor(data_name="installations", row=list(INSTALLATIONS_COLUMNS), condition=self.stage.save_to_file)
             self.monitor(data_name="versions", row=list(VERSIONS_COLUMNS), condition=self.stage.save_to_file)
         self._prepare_run()
@@ -355,7 +345,7 @@ class AlgorithmBase:
             sample.solver_tag = 0
         assert sample.observations is not None
         if not self._observations_shape_checked and sample.solver_tag >= 0:
-            # C3 (2026-10-08): once per stage, on the first successful evaluation
+            # once per stage, on the first successful evaluation
             provider = self.observation_provider
             solver = getattr(provider, "solver", None)
             solver_name = type(solver if solver is not None else provider).__name__
@@ -369,7 +359,7 @@ class AlgorithmBase:
 
     @property
     def _component_column(self) -> bool:
-        """True iff ``subchain_stats`` carries the ``component`` column (Mixture stage, note 32)."""
+        """True iff ``subchain_stats`` carries the ``component`` column (Mixture stage)."""
         return isinstance(self.proposal, BlockProposal) and self.proposal.is_mixture
 
     def _prepare_run(self) -> None:
@@ -386,16 +376,15 @@ class AlgorithmBase:
             data_name="subchain_stats",
             row=[
                 "iteration",
-                # TODO: rename also the column name
-                "subchain_max_length",  # on-disk column name kept after the Stage.subchain_length rename (2026-09-21): output format v2 is unchanged
+                "subchain_max_length",  # value of Stage.subchain_length
                 "subchain_accepted",
                 "subchain_acceptance_rate",
                 "correction_log_ratio",
                 "outer_proposed_changed",
                 "outer_accepted",
                 "rank_world",
-                "kernel",  # S2 (2026-10-09): 0 = delayed-acceptance step, 1 = exact step
-                *(COMPONENT_SUBCHAIN_STATS_COLUMNS if self._component_column else ()),  # note 32, last
+                "kernel",  # 0 = delayed-acceptance step, 1 = exact step
+                *(COMPONENT_SUBCHAIN_STATS_COLUMNS if self._component_column else ()),  # last
             ],
             condition=self.stage.save_to_file and self.stage.algorithm == "DAMH",
         )
@@ -428,12 +417,11 @@ class AlgorithmBase:
         Mark a non-finite proposal as "not evaluated" instead of calling the forward model.
 
         A divergent leapfrog trajectory (or any other proposal that ran off to ``inf``/``nan``)
-        is rejected with probability 1 anyway, but evaluating it used to cost one full-model
-        solve -- which can itself overflow -- and, worse, the resulting snapshot was forwarded
-        to the collector and destroyed the neural-network surrogate (all subsequent predictions
-        NaN, 2026-09-20). ``solver_tag = SOLVER_TAG_NONFINITE_PROPOSAL`` is negative, so the
-        existing failed-solver handling gives ``log_likelihood = -inf`` and
-        ``_handle_rejection`` keeps the sample away from the collector.
+        is rejected with probability 1 anyway; evaluating it would cost a full-model solve,
+        and its snapshot would make a neural-network surrogate predict NaN.
+        ``solver_tag = SOLVER_TAG_NONFINITE_PROPOSAL`` is negative, so the failed-solver
+        handling gives ``log_likelihood = -inf`` and ``_handle_rejection`` keeps the sample
+        away from the collector.
         """
         sample.observations = np.zeros(self.no_observations)
         sample.solver_tag = SOLVER_TAG_NONFINITE_PROPOSAL
@@ -454,7 +442,7 @@ class AlgorithmBase:
 
     def _reject_out_of_bounds_proposal(self, sample: Sample) -> None:
         """
-        Mark a proposal outside the prior bound as "never evaluated" (S0, 2026-10-09).
+        Mark a proposal outside the prior bound as "never evaluated".
 
         The target is the prior truncated to the box, so such a proposal has target density 0
         and is rejected with probability 1: no solver call, no surrogate call, nothing sent to
@@ -486,10 +474,9 @@ class AlgorithmBase:
         """Write/forward the current chain state before leaving it.
 
         ``multiplicity`` is the SURROGATE-TRAINING multiplicity handed to the collector and is
-        deliberately left at ``1 + counter_rejected_current`` even at a stage boundary: unlike
-        the ``samples`` CSV, the collector never receives a stage's final state (``_finalize_run``
-        does not forward it), so there is nothing to double-count there (A30 touches the
-        output multiplicity column only, see ``_current_state_row_multiplicity``).
+        ``1 + counter_rejected_current`` even at a stage boundary: unlike the ``samples`` CSV,
+        the collector never receives a stage's final state (``_finalize_run`` does not forward
+        it), so there is nothing to double-count (see ``_current_state_row_multiplicity``).
         """
         self._record_current_sample()
         self.send_to_collector(sample=self.current, multiplicity=multiplicity)
@@ -507,7 +494,7 @@ class AlgorithmBase:
                                   log_prior: float | None,
                                   parameters: npt.NDArray | None = None) -> None:
         """
-        Record one proposed state in ``raw_data`` (format v2, rectangular).
+        Record one proposed state in ``raw_data`` (rectangular).
 
         ``parameters`` defaults to ``self.proposed.parameters`` (a DAMH sub-chain proposal
         rejected as out of bounds passes its own).
@@ -585,7 +572,7 @@ class AlgorithmBase:
                                                observations_approx: npt.NDArray) -> tuple[float, float]:
         """
         ``(log_likelihood_approx, log_prior)`` for surrogate observations: the likelihood is
-        ``self.likelihood_surrogate`` (S1), which is ``self.likelihood`` itself unless
+        ``self.likelihood_surrogate``, which is ``self.likelihood`` itself unless
         ``Stage.surrogate_error_model`` is in effect -- then the call is the one of
         ``_compute_log_posterior_terms`` exactly.
         """
@@ -603,7 +590,7 @@ class AlgorithmBase:
     def _current_state_row_multiplicity(self) -> int:
         """
         Multiplicity written in the first column of the current state's ``samples`` row,
-        consuming the "first row of this stage" flag (A30).
+        consuming the "first row of this stage" flag.
 
         ``1 + counter_rejected_current`` (the state plus the proposals rejected from it),
         minus the leading 1 for the first row of a stage whose initial state was carried over
@@ -643,8 +630,7 @@ class AlgorithmBase:
 
     def _write_adaptation_stats(self) -> None:
         """
-        Dump the proposal's per-period adaptation trace to ``adaptive_stats/<stage>/rank%04d.csv``
-        (2026-09-20, `16` §5 item 2 "persist ... a per-period adaptive_stats.csv").
+        Dump the proposal's per-period adaptation trace to ``adaptive_stats/<stage>/rank%04d.csv``.
 
         An adaptive proposal appends one tuple per completed adaptation period to
         ``adaptation_stats_rows`` and names the columns in ``adaptation_stats_header``; a
@@ -665,12 +651,10 @@ class AlgorithmBase:
     def _finalize_run(self) -> None:
         self._record_current_sample()
         self._write_adaptation_stats()
-        # out_of_bounds (S0, 2026-10-09) and the S2 counters are appended last: readers select
-        # notes columns by name
-        # polyak_updates (S3, 2026-10-09) after them, also last
-        # tempered_skipped (C3, 2026-10-12) only for a tempering proposal, so other files are unchanged
+        # readers select notes columns by name
+        # tempered_skipped only for a tempering proposal
         tempering = bool(getattr(self.proposal, "tempering_on", False))
-        # installations, versions_received (2026-10-23) only under Stage.installation, last
+        # installations, versions_received only under Stage.installation, last
         rule = self.installation is not None
         self.monitor(data_name="notes", row=["accepted", "rejected", "pre-rejected", "sum", "seed", "out_of_bounds",
                                              *S2_NOTES_COLUMNS, *S3_NOTES_COLUMNS,
@@ -700,9 +684,9 @@ class AlgorithmBase:
             if parameters1 is not None:
                 argument1 = [parameters1.copy()]
         assert self.surrogate_evaluator is not None
-        # the evaluator contract is (n, no_observations) for every n (WS6), so a one-point
-        # batch is indexed with [0] to get the (no_observations,) vector the likelihood and
-        # Sample.observations_approx expect -- no defensive flattening needed any more
+        # the evaluator returns (n, no_observations) for every n, so a one-point batch is
+        # indexed with [0] to get the (no_observations,) vector the likelihood and
+        # Sample.observations_approx expect
         if parameters1 is None:
             return self.surrogate_evaluator(np.array(argument0))[0]
         else:
@@ -715,9 +699,9 @@ class AlgorithmBase:
             return
         evaluator = self.evaluator_provider.evaluator
         if evaluator is None:
-            # tell the collector we are about to block for the first evaluator (2026-09-22): it
-            # trains on the snapshots it has once every sampler is blocked, instead of waiting
-            # forever for min_snapshots_initial that nobody can produce any more
+            # tell the collector we are about to block for the first evaluator: once every
+            # sampler is blocked it trains on the snapshots it has, instead of waiting forever
+            # for min_snapshots_initial that nobody can produce
             announce = getattr(self.evaluator_provider, "announce_waiting", None)
             if announce is not None:
                 announce()
@@ -738,15 +722,14 @@ class AlgorithmBase:
 
     def _install_newest_evaluator(self) -> None:
         """
-        Replace the evaluator just fetched by the collector's NEWEST one (2026-09-30).
+        Replace the evaluator just fetched by the collector's NEWEST one.
 
         Called only by a stage that does not update its surrogate (``surrogate_model_updates=
         False``: frozen DAMH, or an MH stage using surrogate gradients only) and only when it
         fetched the FIRST evaluator of the chain itself. That first message answers the request
         posted at start-up, i.e. it is the first surrogate the collector trained; after an MH
         warm-up the collector has usually retrained many times since, and a stage that never
-        polls again would keep that stale surrogate for its whole run (review notes §3,
-        ``19_efficiency_study_2026-09-28.md`` §4.4). ``get_newest_evaluator`` (MPI provider only)
+        polls again would keep that stale surrogate for its whole run. ``get_newest_evaluator`` (MPI provider only)
         blocks until the collector answers with its current evaluator -- the same one again if
         nothing newer exists. Local providers do not have it and need nothing: their
         ``get_evaluator`` already returns the newest trained evaluator. A newest evaluator that
@@ -772,27 +755,23 @@ class AlgorithmBase:
 
     def _polyak_candidate(self, candidate, restart: bool = False):
         """
-        What installing ``candidate`` would install (S3, ``Stage.polyak_averaging``), without
-        installing it: returns ``(evaluator, pending)``. ``pending`` is ``None`` when nothing is
+        What installing ``candidate`` would install (``Stage.polyak_averaging``, experimental),
+        without installing it: returns ``(evaluator, pending)``. ``pending`` is ``None`` when nothing is
         averaged (flag off, or an evaluator without ``averageable_state()`` -- then ``evaluator``
         is ``candidate`` itself); otherwise ``(k, average)`` with ``k = counter_polyak_updates + 1``
         (1 with ``restart``) and ``average = previous + (state - previous) / k`` entrywise, i.e. the
         running mean of the states of the ``k`` evaluators received in this stage, and
         ``evaluator = candidate.with_averageable_state(average)``. ``_commit_evaluator`` makes it
-        current; a refused candidate is simply not committed, so it advances neither ``k`` nor
-        the average.
+        current; a refused candidate is not committed, so it advances neither ``k`` nor the average.
 
-        Averaged installation (2026-10-23, paper §6.5, ``Stage.installation=AveragedInstallation``):
-        the same, with the gain ``zeta = rule.gain(k)`` in place of ``1/k``,
-        ``average = previous + zeta * (state - previous)``, and, with ``rule.weight_box = omega``, the
-        MODEL part of the received state (not the error-model entries) clipped to
-        ``[-omega, omega]`` componentwise before averaging -- also for ``k = 1``, the stage-start
-        evaluator, which is the paper's ``theta-bar_0`` and is installed projected. The ``j``-th
-        RECEIVED version of the stage (``j = k - 1``) gets ``zeta_j = rule.gain(j)`` exactly as in
-        def:averaged; ``zeta_1 = 1``, so the first received version replaces the stage-start network.
-        This differs from the legacy flag, whose running mean ``/ k`` keeps the stage-start network in
-        with weight ``1/k``; the legacy expression is untouched. Under a ``RandomisedInstallation``
-        (or no rule) nothing is averaged.
+        Under ``Stage.installation=AveragedInstallation`` (experimental) the ``j``-th received
+        version of the stage (``j = k - 1``) gets the gain ``zeta = rule.gain(j)`` in place of
+        ``1/k``: ``average = previous + zeta * (state - previous)``; ``zeta_1 = 1``, so the first
+        received version replaces the stage-start evaluator (the ``polyak_averaging`` mean keeps
+        it with weight ``1/k``). With ``rule.weight_box = omega`` the MODEL part of the received
+        state (not the error-model entries) is clipped to ``[-omega, omega]`` componentwise before
+        averaging, also for the stage-start evaluator (``k = 1``). A ``RandomisedInstallation``
+        averages nothing.
         """
         rule = self.installation if isinstance(self.installation, AveragedInstallation) else None
         legacy = bool(getattr(self.stage, "polyak_averaging", False))
@@ -800,8 +779,7 @@ class AlgorithmBase:
             return candidate, None
         state = candidate.averageable_state()
         if state is not None and not self.error_model_enabled:
-            # S1: the error-model entries are averaged only when the stage uses the error model;
-            # otherwise the evaluator is averaged (or not) exactly as before S1
+            # the error-model entries are averaged only when the stage uses the error model
             state, _ = split_error_model_state(state)
             if not state:
                 state = None
@@ -815,7 +793,7 @@ class AlgorithmBase:
             return candidate, None
         state = {name: np.asarray(value, dtype=np.float64) for name, value in state.items()}
         if rule is not None and rule.weight_box is not None:
-            omega = rule.weight_box  # the weight box Theta_omega of the paper; error-model entries are not weights
+            omega = rule.weight_box  # error-model entries are not weights and are not clipped
             state = {name: value if name in ERROR_MODEL_STATE_KEYS else np.clip(value, -omega, omega)
                      for name, value in state.items()}
         previous = None if restart else self._polyak_average
@@ -832,7 +810,7 @@ class AlgorithmBase:
             average = {name: previous[name] + (state[name] - previous[name]) / k for name in previous}
         else:
             k = self.counter_polyak_updates + 1
-            zeta = rule.gain(k - 1)  # the (k-1)-th received version of the stage (paper def:averaged)
+            zeta = rule.gain(k - 1)  # the (k-1)-th received version of the stage
             average = {name: previous[name] + zeta * (state[name] - previous[name]) for name in previous}
         return candidate.with_averageable_state(average), (k, average)
 
@@ -846,8 +824,8 @@ class AlgorithmBase:
 
     def _surrogate_likelihood_for(self, evaluator):
         """
-        The surrogate likelihood that goes with the installed ``evaluator`` (S1): the exact
-        likelihood object unless ``Stage.surrogate_error_model`` is in effect and the evaluator
+        The surrogate likelihood that goes with the installed ``evaluator``: the exact
+        likelihood object unless ``Stage.surrogate_error_model`` (experimental) is in effect and the evaluator
         carries an ``error_model`` -- then ``corrected_likelihood(likelihood, error_model)``. An
         evaluator without one is used uncorrected, with one printed note per stage.
         """
@@ -871,7 +849,7 @@ class AlgorithmBase:
 
     def _install_evaluator(self, candidate):
         """
-        The one install point of a received evaluator (S3): installs ``candidate`` -- or, with
+        The one install point of a received evaluator: installs ``candidate`` -- or, with
         ``Stage.polyak_averaging`` and an averageable evaluator, the running mean of the
         evaluators received in this stage (``_polyak_candidate``) -- and returns what was
         installed. No finiteness check here; the callers that refuse non-finite evaluators use
@@ -899,16 +877,16 @@ class AlgorithmBase:
         """
         Poll the provider once and install a newer surrogate evaluator if one has arrived.
 
-        Returns ``True`` iff the evaluator was replaced. Shared by ``Algorithm_DAMH`` (once per
+        Returns ``True`` iff the evaluator was replaced. Used by ``Algorithm_DAMH`` (once per
         sub-chain, so that the sub-chain's correction ratio telescopes under a FIXED surrogate)
-        and, since WS7, by ``Algorithm_MH`` (once per iteration, for the proposal's gradients
-        only). The request/poll protocol is unchanged: at most one outstanding request, and a
-        new one is posted as soon as the previous evaluator is taken.
+        and by ``Algorithm_MH`` (once per iteration, for the proposal's gradients only).
+        Request/poll protocol: at most one outstanding request, and a new one is posted as soon
+        as the previous evaluator is taken.
 
         An arriving evaluator that predicts non-finite values at the current chain state is
-        REFUSED (2026-09-20, item D): the previous one stays installed, the next request is
-        still posted, and ``False`` is returned. The very first evaluator is installed even
-        then, because nothing better exists.
+        REFUSED: the previous one stays installed, the next request is still posted, and
+        ``False`` is returned. The very first evaluator is installed even then, because nothing
+        better exists.
         """
         if self.evaluator_provider is None:
             return False
@@ -916,21 +894,21 @@ class AlgorithmBase:
             previous_evaluator = getattr(self, "surrogate_evaluator", None)
             candidate = self.evaluator_provider.get_evaluator()
             self.evaluator_provider.request_evaluator()
-            self.counter_versions_received += 1  # notes column only under Stage.installation (2026-10-23)
+            self.counter_versions_received += 1  # notes column only under Stage.installation
             if self.installation is not None:  # averaged rule: one versions row per receipt
                 self.monitor(data_name="versions",
                              row=[self._current_iteration, self.counter_versions_received, _evaluator_version(candidate)],
                              condition=self.stage.save_to_file)
-            # S3: with polyak_averaging the AVERAGED evaluator is what is checked and installed
+            # with polyak_averaging the AVERAGED evaluator is what is checked and installed
             evaluator, pending = self._polyak_candidate(candidate)
             if not self._evaluator_is_finite(evaluator):
                 self.counter_nonfinite_evaluators += 1
                 self._warn_about_nonfinite_evaluator(installed_anyway=previous_evaluator is None)
                 if previous_evaluator is not None:
                     # keep sampling with the last good surrogate; the request above stays posted,
-                    # so a later, healthy evaluator is still picked up (2026-09-20, item D)
+                    # so a later, healthy evaluator is still picked up
                     return False
-                # nothing better exists yet: install it anyway, as before
+                # nothing better exists yet: install it anyway
             self._commit_evaluator(candidate, evaluator, pending)
             self.counter_evaluator_refreshes += 1
             self.counter_installations += 1
@@ -943,7 +921,7 @@ class AlgorithmBase:
 
     def _receive_pending_evaluator(self) -> None:
         """
-        Randomised installation (2026-10-23, paper §6.5): poll the provider once and, if an evaluator
+        Randomised installation (experimental): poll the provider once and, if an evaluator
         has arrived, take it into the buffer ``_pending_candidate`` (replacing an older pending one:
         the chain keeps the NEWEST received) and re-request at once -- the protocol of
         ``_refresh_surrogate_evaluator_if_needed`` (at most one outstanding request), with receiving
@@ -961,20 +939,19 @@ class AlgorithmBase:
 
     def _randomised_installation_step(self, iteration: int) -> bool:
         """
-        Top of outer iteration ``iteration`` under ``RandomisedInstallation`` (2026-10-23, paper
-        §6.5, def:randomised); returns whether an evaluator was installed.
+        Top of outer iteration ``iteration`` under ``RandomisedInstallation`` (experimental);
+        returns whether an evaluator was installed.
 
         Polls once (``_receive_pending_evaluator``). At ``iteration >= 1`` draws exactly ONE uniform
         ``u`` from the installation stream (``seed0 + 6``) -- whether or not a version is pending --
-        and installs the pending one iff ``u < lambda_{iteration-1}`` (the paper's coin ``U_n`` drawn
-        after step ``n`` decides the index of step ``n + 1``). At iteration 0 nothing is drawn: the
-        stage-start install is the start index. An install is checked for finiteness as in
+        and installs the pending one iff ``u < installation.probability(iteration - 1)``. At
+        iteration 0 nothing is drawn: the stage-start install holds. An install is checked for finiteness as in
         ``_refresh_surrogate_evaluator_if_needed`` (a non-finite candidate is dropped and nothing is
         installed), then committed, the proposals' deferred adaptation is applied
         (``apply_pending_adaptation()``, when they have it), the chain state's surrogate terms are
         marked for re-scoring (``_surrogate_rescore_pending``: the next sub-chain re-scores it, and an
-        exact step pre-scores its proposal with the new surrogate), and one row
-        ``[iteration, version]`` is written to ``installations``.
+        exact step pre-scores its proposal with the new surrogate), and one row is written to
+        ``installations``.
         """
         self._receive_pending_evaluator()
         if iteration < 1:
@@ -1003,12 +980,11 @@ class AlgorithmBase:
 
     def _evaluator_is_finite(self, evaluator) -> bool:
         """
-        Probe a freshly arrived evaluator at the current chain state (2026-09-20, item D).
+        Probe a freshly arrived evaluator at the current chain state.
 
-        One surrogate call, plus one ``vjp`` with a unit vector when the proposal needs
-        gradients, is enough to detect the failure mode this exists for: a neural-network
-        updater whose weights went NaN publishes an evaluator that returns NaN everywhere,
-        and installing it turns every subsequent proposal into NaN. Evaluators that cannot
+        One surrogate call, plus one ``vjp`` with a vector of ones when the proposal needs
+        gradients, detects a neural-network updater whose weights went NaN: its evaluator
+        returns NaN everywhere and would turn every subsequent proposal into NaN. Evaluators that cannot
         differentiate (``NotImplementedError``) are judged on their value alone.
         """
         parameters = np.asarray(self.current.parameters, dtype=float)
@@ -1053,9 +1029,8 @@ class AlgorithmBase:
         else:
             argument = parameters.copy()
         assert self.surrogate_evaluator is not None
-        # S1: the gradient of the surrogate likelihood actually used (corrected when the error model is on).
-        # 2026-11-27 (note 46): one evaluator call; the outputs it computes at `argument` only form this
-        # vector (the base-class default is the former __call__ + vjp / jacobian code, bit for bit)
+        # the gradient of the surrogate likelihood actually used (corrected when the error model is on);
+        # one evaluator call, whose outputs at `argument` only form the vjp vector
         likelihood_surrogate = self.likelihood_surrogate
         return self.surrogate_evaluator.vjp_from_output(
             argument, lambda evaluation: -likelihood_surrogate.grad_logpdf(evaluation))
@@ -1068,13 +1043,13 @@ class AlgorithmBase:
 class Algorithm_MH(AlgorithmBase):  # initiated by SAMPLERs
     def _gradient_surrogate_refresh_is_enabled(self) -> bool:
         """
-        Should this MH stage re-poll the collector for a newer gradient surrogate (WS7)?
+        Should this MH stage re-poll the collector for a newer gradient surrogate?
 
         Only when the stage opted in (``Stage.surrogate_model_updates``, which ``__post_init__``
         only lets an MH stage keep if its proposal needs gradients), the proposal really needs
-        gradients, gradients are wired at all and an evaluator provider exists. Without the
-        opt-in this is False and the stage keeps the single evaluator fetched by
-        ``_initialize_current_approximation`` for its whole run, exactly as before WS7.
+        gradients, gradients are wired at all and an evaluator provider exists. Otherwise the
+        stage keeps the single evaluator fetched by ``_initialize_current_approximation`` for
+        its whole run.
         """
         return bool(self.stage.surrogate_model_updates
                     and getattr(self.proposal, "needs_gradients", False)
@@ -1086,12 +1061,12 @@ class Algorithm_MH(AlgorithmBase):  # initiated by SAMPLERs
         refresh_gradient_surrogate = self._gradient_surrogate_refresh_is_enabled()
         for i in range(max_steps):
             self._current_iteration = i
-            # under Stage.installation=RandomisedInstallation (2026-10-23) the once-per-iteration poll
+            # under Stage.installation=RandomisedInstallation the once-per-iteration poll
             # receives into a buffer and installs only on the coin
             if refresh_gradient_surrogate and (self._randomised_installation_step(i) if self._randomised_rule
                                                else self._refresh_surrogate_evaluator_if_needed()):
                 # only the proposal's gradient field changes; the acceptance test below uses
-                # the exact model only, so the chain remains exact for any surrogate (WS7)
+                # the exact model only
                 self._install_gradient_functions()
             self.proposal.choose_group()  # only for block proposal, does nothing for non-block proposal
             self.proposed = self._propose_new_sample(self.current.parameters)
@@ -1101,13 +1076,12 @@ class Algorithm_MH(AlgorithmBase):  # initiated by SAMPLERs
             assert self.proposed.log_prior is not None
             assert self.current.log_prior is not None
             if self.proposed.solver_tag in (SOLVER_TAG_NONFINITE_PROPOSAL, SOLVER_TAG_OUT_OF_BOUNDS):
-                # The proposal is not finite (2026-09-20, item A). get_log_acceptance_probability
-                # is skipped on purpose: a Hamiltonian's momentum term would be NaN and the
-                # decision below would then depend on NaN comparisons. Probability 0 is also the
-                # correct signal for the dual averaging -- Stan scores a divergent transition as
-                # alpha = 0 -- so adapt() below receives -inf.
-                # Outside the prior bound (S0): the truncated target's indicator is 0 there, so
-                # the exact acceptance probability is 0 as well; one uniform is still drawn below.
+                # Non-finite proposal: get_log_acceptance_probability is skipped on purpose (a
+                # Hamiltonian's momentum term would be NaN and the decision would depend on NaN
+                # comparisons). Probability 0 is also the signal the dual averaging expects for a
+                # divergent transition, so adapt() below receives -inf.
+                # Outside the prior bound the truncated target is 0, so the acceptance
+                # probability is 0 as well; one uniform is still drawn below.
                 log_acceptance_prob_exact = -np.inf
             else:
                 likelihood_part, prior_part = self.proposal.get_log_acceptance_probability(
@@ -1122,11 +1096,9 @@ class Algorithm_MH(AlgorithmBase):  # initiated by SAMPLERs
                 self._handle_acceptance()
             else:
                 self._handle_rejection()
-            # adapt() is called AFTER the decision (2026-09-20) so that ``current_sample`` is the
+            # adapt() is called AFTER the decision so that ``current_sample`` is the
             # POST-decision chain state, which is what a Haario-style covariance estimator needs.
-            # The move changes no random stream: adapt() draws no random numbers and its other
-            # inputs do not depend on the decision (evidence in CHANGELOG, "Behaviour changes").
-            # The chain's posterior statistics are updated first (C1): an adaptive random walk
+            # The chain's posterior statistics are updated first: an adaptive random walk
             # reads them in adapt().
             self.posterior_statistics.update(self.current.parameters)
             self.proposal.adapt(proposed_sample=proposed_parameters,
@@ -1137,16 +1109,13 @@ class Algorithm_MH(AlgorithmBase):  # initiated by SAMPLERs
                 break
             print(f"Progress: {i}, accepted: {self.counter_accepted}, rejected: {self.counter_rejected}", end="\r", flush=True)
         if getattr(self.proposal, "needs_gradients", False):
-            # observable proof of what this stage did with its gradient surrogate: 0 for a stage
-            # that did not opt in (one evaluator for the whole stage), >0 when it refreshed (WS7)
+            # 0 for a stage that did not opt in (one evaluator for the whole stage), >0 when it refreshed
             print("Stage", self.stage.name, "at MPI rank", self.rank_world,
                   "- gradient surrogate refreshes:", self.counter_evaluator_refreshes, flush=True)
         self._finalize_run()
 
 
 class Algorithm_DAMH(AlgorithmBase):  # initiated by SAMPLERs
-    # _refresh_surrogate_evaluator_if_needed lives in AlgorithmBase since WS7 (shared with
-    # Algorithm_MH); its behaviour here is unchanged.
 
     def _evaluate_surrogate_transition(self, subchain_current: Sample, subchain_proposed: Sample, surrogate_evaluator_changed: bool) -> None:
         """
@@ -1163,9 +1132,8 @@ class Algorithm_DAMH(AlgorithmBase):  # initiated by SAMPLERs
         With ``False``, only the newly proposed state has to be evaluated.
 
         The surrogate posterior is used directly, never as a state-dependent additive
-        correction around ``self.current``: the delayed-acceptance argument in ``run()``
-        requires a fixed, state-independent surrogate density (the removed
-        ``conf.state_dependent_approximation`` option violated that, finding 1.1).
+        correction around ``self.current``: the delayed-acceptance ratio in ``run()``
+        requires a fixed, state-independent surrogate density.
         """
         if surrogate_evaluator_changed:
             subchain_current.observations_approx, subchain_proposed.observations_approx = cast(
@@ -1174,7 +1142,7 @@ class Algorithm_DAMH(AlgorithmBase):  # initiated by SAMPLERs
             )
             self.current.observations_approx = cast(npt.NDArray, self._get_surrogate_observations(self.current.parameters))
             # assert self.current.observations_approx is not None
-            # S1: re-scored with the surrogate likelihood of the NEW evaluator (its error model)
+            # re-scored with the surrogate likelihood of the newly installed evaluator (its error model)
             self.current.log_likelihood_approx, _ = self._compute_surrogate_log_posterior_terms(
                 self.current.parameters,
                 self.current.observations_approx,
@@ -1206,20 +1174,18 @@ class Algorithm_DAMH(AlgorithmBase):  # initiated by SAMPLERs
         outer/exact MH step), the number of accepted sub-chain steps, the sum of the surrogate
         log-likelihood ratios of those accepted steps, and the per-step log acceptance
         probabilities the sub-chain computed against the surrogate posterior (one per step, in
-        order; they are computed for the sub-chain decision anyway and are what
-        ``Proposal.adapt`` dual-averages a Hamiltonian step size on, `16` §5 item 4).
+        order; ``Proposal.adapt`` dual-averages a Hamiltonian step size on them).
 
         The surrogate evaluator is FROZEN for the whole sub-chain: it is refreshed once, here,
-        before the loop (finding 1.2). That is what makes ``correction_log_ratio`` telescope to
+        before the loop. That makes ``correction_log_ratio`` telescope to
         ``log L~(y) - log L~(x)`` for a single surrogate, as the outer correction in ``run()``
         requires; refreshing inside the loop would sum ratios taken under different surrogates.
-        The evaluator that arrives while a sub-chain is running is picked up at the start of the
-        next one (one poll per outer step; the request/poll protocol with the collector is
-        unchanged - at most one outstanding request at a time).
+        An evaluator that arrives while a sub-chain is running is picked up at the start of the
+        next one (one poll per outer step, at most one outstanding request at a time).
         """
         counter_subchain_accepted = 0
         subchain_current = self.current.copy()
-        # S2: the last proposal the surrogate itself rejected (finite, inside the box, scored with
+        # the last proposal the surrogate itself rejected (finite, inside the box, scored with
         # the frozen evaluator) -- the candidate of the audit of a pre-rejected iteration
         self._last_surrogate_rejected: Sample | None = None
         correction_log_ratio = 0.0
@@ -1228,7 +1194,7 @@ class Algorithm_DAMH(AlgorithmBase):  # initiated by SAMPLERs
         # a re-scoring left pending by a sub-chain none of whose steps was evaluated (all
         # non-finite or out of bounds) is done now, so the cached surrogate terms of the chain
         # state always belong to the installed evaluator:
-        # Under Stage.installation=RandomisedInstallation (2026-10-23) nothing is polled here: the
+        # Under Stage.installation=RandomisedInstallation nothing is polled here: the
         # install happens at the top of the outer iteration and only flags the re-scoring.
         if self._randomised_rule:
             bool_evaluator_changed = self._surrogate_rescore_pending
@@ -1237,9 +1203,8 @@ class Algorithm_DAMH(AlgorithmBase):  # initiated by SAMPLERs
         for _ in range(self.stage.subchain_length):
             subchain_proposed = self._propose_new_sample(subchain_current.parameters)
             if not self._parameters_are_finite(subchain_proposed):
-                # Non-finite sub-chain proposal (2026-09-20, item A): the surrogate is not
-                # called for it (a divergent leapfrog would otherwise keep paying for NaN
-                # gradient evaluations) and the step is scored as acceptance probability 0.
+                # Non-finite sub-chain proposal: the surrogate is not called for it and the
+                # step is scored as acceptance probability 0.
                 # The sub-chain simply stays where it is, so its end state -- the outer
                 # proposal -- is always finite.
                 self.counter_nonfinite_proposals += 1
@@ -1250,7 +1215,7 @@ class Algorithm_DAMH(AlgorithmBase):  # initiated by SAMPLERs
                 self._draw_acceptance_decision(-np.inf)
                 continue
             if not self._parameters_are_in_box(subchain_proposed.parameters):
-                # Outside the prior bound (S0, 2026-10-09): the truncated surrogate target is 0
+                # Outside the prior bound: the truncated surrogate target is 0
                 # there, so the step is rejected with probability 1 -- no surrogate call, scored
                 # as -inf, one uniform consumed exactly as for a non-finite proposal. The sub-chain
                 # therefore never leaves the box and neither does the outer proposal. Logged in
@@ -1298,26 +1263,23 @@ class Algorithm_DAMH(AlgorithmBase):  # initiated by SAMPLERs
 
     def _exact_iteration(self) -> bool:
         """
-        One EXACT Metropolis-Hastings step (S2, ``Stage.exact_step_probability``); returns whether
-        the proposal was accepted.
+        One EXACT Metropolis-Hastings step (``Stage.exact_step_probability``, experimental);
+        returns whether the proposal was accepted.
 
         The proposal comes from the exact step's own random walk ``self.exact_proposal`` (never
         from the stage proposal, so a Hamiltonian stage proposal's momenta and the stage
         proposal's adaptation are untouched). A non-finite or out-of-box proposal is rejected
         unevaluated (tags -2 / -3) as in ``Algorithm_MH``. Otherwise it is first scored with the
         INSTALLED surrogate -- so that, if it is accepted, the chain state carries surrogate terms
-        of the installed evaluator, which the next sub-chain's first ratio relies on (note 24
-        §4.4), and so that its ``raw_data`` row has both observation blocks (``log L - log L~`` at
-        a point chosen independently of the surrogate) -- then with the exact model, and accepted
+        of the installed evaluator, which the next sub-chain's first ratio relies on, and its
+        ``raw_data`` row has both observation blocks -- then with the exact model, and accepted
         with the exact likelihoods and priors (the acceptance stream as for every other
         decision). The evaluator is not polled here; the next sub-chain does that.
 
-        With ``Stage.exact_step_proposal="prior"`` (2026-10-23, paper §6.5) ``self.exact_proposal`` is a
+        With ``Stage.exact_step_proposal="prior"`` ``self.exact_proposal`` is a
         ``prior_proposal.PriorIndependence``: the same code, the ratio is ``log L(y) - log L(x)``, and
-        ``adapt`` is a no-op. A prior draw outside the S0 prior box is rejected unevaluated (tag -3,
-        acceptance probability 0, one uniform drawn) exactly like a random-walk draw; the target is
-        the prior truncated to the box, so that is the MH kernel of the truncated target with the
-        untruncated prior as proposal.
+        ``adapt`` is a no-op. A prior draw outside the prior box is rejected unevaluated (tag -3,
+        acceptance probability 0, one uniform drawn) exactly like a random-walk draw.
         """
         assert self.exact_proposal is not None
         self.proposed = Sample(parameters=self.exact_proposal.propose_sample(self.current.parameters))
@@ -1344,7 +1306,7 @@ class Algorithm_DAMH(AlgorithmBase):  # initiated by SAMPLERs
             self._handle_acceptance()
         else:
             self._handle_rejection()
-        self.posterior_statistics.update(self.current.parameters)  # C1: every outer iteration
+        self.posterior_statistics.update(self.current.parameters)  # every outer iteration
         # the exact step's own random walk adapts on the exact outcome; the stage proposal does not
         self.exact_proposal.adapt(proposed_sample=proposed_parameters,
                                   log_acceptance_probability=log_acceptance_prob_exact,
@@ -1355,9 +1317,9 @@ class Algorithm_DAMH(AlgorithmBase):  # initiated by SAMPLERs
 
     def _audit_prerejected(self) -> None:
         """
-        Audit of a pre-rejected iteration (S2, ``Stage.audit_prerejected``): evaluate the exact
-        model at the sub-chain's last surrogate-rejected proposal. The chain state and the
-        decision are untouched (the chain's law is unchanged); the evaluation is written to
+        Audit of a pre-rejected iteration (``Stage.audit_prerejected``, experimental): evaluate the
+        exact model at the sub-chain's last surrogate-rejected proposal. The chain state and the
+        decision are untouched; the evaluation is written to
         ``raw_data`` as an ``audited`` row (both observation blocks, the EXACT log-likelihood) and
         sent to the collector as a snapshot with multiplicity 0, exactly like a rejected
         proposal (not when the solver failed, not in a stage with
@@ -1394,17 +1356,17 @@ class Algorithm_DAMH(AlgorithmBase):  # initiated by SAMPLERs
         for i in range(self.stage.max_samples):
             self._current_iteration = i
             if self._randomised_rule:
-                # 2026-10-23, paper §6.5: the installation coin, before the kernel choice, so that
-                # exact-step iterations get it too (one uniform per iteration i >= 1, own stream)
+                # the installation coin, before the kernel choice, so that exact-step
+                # iterations get it too (one uniform per iteration i >= 1, own stream)
                 self._randomised_installation_step(i)
             self.proposal.choose_group()  # only for block proposal, does nothing for non-block proposal
-            # S2: the "which kernel" draw; nothing is drawn from this stream when the field is 0
+            # the "which kernel" draw; nothing is drawn from this stream when the field is 0
             if exact_step_probability > 0.0 and self._generator_exact.uniform() < exact_step_probability:
                 outer_accepted = self._exact_iteration()
                 self.monitor(
                     data_name="subchain_stats",
                     row=[i, self.stage.subchain_length, 0, np.nan, 0.0, 1, int(outer_accepted), self.rank_world, 1,
-                         *((-1,) if self._component_column else ())],  # component: none proposed (note 32)
+                         *((-1,) if self._component_column else ())],  # component: none proposed
                     condition=self.stage.save_to_file and self.stage.algorithm == "DAMH",
                 )
                 if time.time() - self.time_start > self.stage.time_limit:
@@ -1443,12 +1405,9 @@ class Algorithm_DAMH(AlgorithmBase):  # initiated by SAMPLERs
                 #     log alpha = [log L(y) - log L(x)] - [log L~(y) - log L~(x)].
                 # correction_log_ratio accumulates the surrogate likelihood log-ratios of the accepted
                 # sub-chain steps, which telescopes to log L~(y) - log L~(x) for a surrogate that is
-                # FIXED during the sub-chain. This is guaranteed: _propose_new_sample_using_subchain
-                # refreshes the evaluator once, before the sub-chain starts, and freezes it until the
-                # sub-chain ends (finding 1.2, WS3). The derivation also needs the surrogate
-                # density to be state-INdependent, which is why the state-dependent shift option
-                # was removed (finding 1.1): a surrogate re-centred on the current outer state
-                # makes pi~ change with x, and Q(y -> x) / Q(x -> y) no longer equals pi~(y)/pi~(x).
+                # FIXED during the sub-chain: _propose_new_sample_using_subchain refreshes the
+                # evaluator once, before the sub-chain starts. The derivation also needs the
+                # surrogate density to be state-INdependent (not re-centred on the outer state x).
                 exact_likelihood_log_ratio = self.proposed.log_likelihood - self.current.log_likelihood
                 accepted = self._draw_acceptance_decision(exact_likelihood_log_ratio - correction_log_ratio)
                 if accepted:
@@ -1457,7 +1416,7 @@ class Algorithm_DAMH(AlgorithmBase):  # initiated by SAMPLERs
                 else:
                     self._handle_rejection()
                 # after the outer decision, so that current_sample is the post-decision state;
-                # the posterior statistics first (C1)
+                # the posterior statistics first
                 self.posterior_statistics.update(self.current.parameters)
                 self.proposal.adapt(
                     proposed_sample=proposed_parameters,
@@ -1468,21 +1427,18 @@ class Algorithm_DAMH(AlgorithmBase):  # initiated by SAMPLERs
                 # The adaptive proposal must see this iteration too, scored as acceptance
                 # probability 0: adapting only on iterations whose sub-chain moved feeds it the
                 # conditional second-stage rate, which tends to 1 as the surrogate improves and
-                # has no optimum -- the adaptation then inflates the scale without bound
-                # (library_notes/16_adaptivity_options_research_2026-09-20.md §2 item 1, §4.2).
-                # `self.proposed` equals the current state here, and so does the post-decision
-                # state passed as `current_sample`; only the acceptance-rate feedback changes.
+                # has no optimum -- the adaptation then inflates the scale without bound.
                 # The sub-chain's own per-step acceptance probabilities ARE passed on (they
                 # exist even though the sub-chain never moved) -- that is what the Hamiltonian
                 # dual averaging adapts on. No-op for non-adaptive proposals.
-                self.posterior_statistics.update(self.current.parameters)  # C1, before adapt()
+                self.posterior_statistics.update(self.current.parameters)  # before adapt()
                 self.proposal.adapt(
                     proposed_sample=self.proposed.parameters,
                     log_acceptance_probability=-np.inf,
                     current_sample=self.current.parameters,
                     subchain_log_acceptance_probabilities=subchain_log_acceptance_probabilities)
                 self._transition_to_prerejected()
-                # v2: the exact model was never called for a prerejected proposal, so its
+                # the exact model was never called for a prerejected proposal, so its
                 # exact observation block is NaN and the logged log-likelihood is the
                 # SURROGATE one the sub-chain acceptance test used (docs/outputs.md).
                 self._record_proposed_snapshot(state_type="prerejected", tag=0,
@@ -1490,7 +1446,7 @@ class Algorithm_DAMH(AlgorithmBase):  # initiated by SAMPLERs
                                                observations_approx=self.proposed.observations_approx,
                                                log_likelihood=self.proposed.log_likelihood_approx,
                                                log_prior=self.proposed.log_prior)
-                # S2: audit (one draw per pre-rejected iteration, only when the field is > 0)
+                # audit (one draw per pre-rejected iteration, only when the field is > 0)
                 if audit_probability > 0.0 and self._generator_exact.uniform() < audit_probability:
                     self._audit_prerejected()
             self.monitor(
@@ -1504,15 +1460,15 @@ class Algorithm_DAMH(AlgorithmBase):  # initiated by SAMPLERs
                     int(counter_subchain > 0),
                     int(outer_accepted),
                     self.rank_world,
-                    0,  # kernel: delayed-acceptance step (S2)
-                    *((int(self.proposal.group_index),) if self._component_column else ()),  # note 32
+                    0,  # kernel: delayed-acceptance step
+                    *((int(self.proposal.group_index),) if self._component_column else ()),  # component
                 ],
                 condition=self.stage.save_to_file and self.stage.algorithm == "DAMH",
             )
             if time.time() - self.time_start > self.stage.time_limit:
                 break
             print(f"Progress: {i}, accepted: {self.counter_accepted}, rejected: {self.counter_rejected}, prerejected: {self.counter_prerejected}", end="\r", flush=True)
-            # audits are solver calls too (S2); counter_audited is 0 without audits
+            # audits are solver calls too; counter_audited is 0 without audits
             if (self.counter_rejected + self.counter_accepted + self.counter_audited) >= self.stage.max_evaluations:
                 break
         self._finalize_run()

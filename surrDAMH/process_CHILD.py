@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-Created on Tue Oct 29 12:47:09 2019
-
-@author: simona
-"""
-
 import os
 import sys
 
@@ -33,15 +27,13 @@ solver_output_dir = sys.argv[2]
 parent_comm = MPI.Comm.Get_parent()
 rank = parent_comm.Get_rank()
 
-# WS8 fail-loud: the child is spawned as a plain "python process_CHILD.py" (not
-# "python -m mpi4py"), so an uncaught exception used to kill only this process while the
-# solvers pool kept polling Iprobe() forever and the whole job hung until it was killed
-# (measured: a solver raising on its 5th evaluation hangs the job indefinitely). Aborting
+# Fail loudly: the child is spawned as a plain "python process_CHILD.py" (not
+# "python -m mpi4py"), so an uncaught exception would kill only this process while the
+# solvers pool kept polling Iprobe() forever and the job would hang. Aborting
 # MPI_COMM_WORLD of the spawned group makes the launcher tear the whole job down.
 # KeyboardInterrupt / SystemExit are re-raised untouched: they are a requested interruption
 # or exit rather than a solver failure, and the launcher forwards signals to every process.
 try:
-    # new:
     tmp = None
     try:
         # the pool sends a plain SolverSpec and a conf without user-defined objects
@@ -61,7 +53,7 @@ try:
 
     """ INITIALIZATION OF THE SOLVER """
     solver_instance = get_solver_from_spec(solver_spec, solver_id, solver_output_dir)
-    # C2 (2026-10-08): report the declared sizes (None if not declared) to the solvers pool,
+    # report the declared sizes (None if not declared) to the solvers pool,
     # which compares them with conf (CommunicationWithChild.__init__, matching gather)
     parent_comm.gather((getattr(solver_instance, "no_parameters", None),
                         getattr(solver_instance, "no_observations", None)), root=0)
@@ -85,8 +77,7 @@ try:
         else:
             parent_comm.Bcast([received_data, MPI.DOUBLE], root=0)
             solver_instance.set_parameters(received_data.reshape((conf.no_parameters,)))
-            # 2026-09-21 (author decision): no Configuration flag any more -- a solver either returns
-            # the observations or an (observations, tag) tuple, detected here exactly as the
+            # a solver returns either the observations or an (observations, tag) tuple, detected here exactly as the
             # sampler's Algorithm does for a local solver (algorithms.py, isinstance(result, tuple))
             result = solver_instance.get_observations()
             if isinstance(result, tuple):
@@ -98,12 +89,12 @@ try:
                 solver_tag = 0
             counter += 1
             if rank == 0 and not observations_shape_checked and solver_tag >= 0:
-                # C3 (2026-10-08): the first successful evaluation must have the configured shape
+                # the first successful evaluation must have the configured shape
                 check_observations_shape(sent_data, conf.no_observations, type(solver_instance).__name__)
                 observations_shape_checked = True
             if rank == 0:
                 # solver_tag travels inside the pickled payload; the MPI tag is the request
-                # counter, so a negative (error) solver_tag is never used as an MPI tag (2.4)
+                # counter, so a negative (error) solver_tag is never used as an MPI tag
                 parent_comm.send([sent_data, solver_tag], dest=0, tag=int(tag))
     print("Solver at spawned process - evaluations:", counter, flush=True)
 except (KeyboardInterrupt, SystemExit):

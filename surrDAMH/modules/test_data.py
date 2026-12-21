@@ -75,12 +75,10 @@ class TestData:
             solver = problem.solver_instance
         else:
             solver = resolve_solver(problem.solver_spec)
-        prior = problem.prior  # the sampler's internal space (standardized by Problem, 2026-09-22)
+        prior = problem.prior  # the sampler's internal space (standardized by Problem)
         likelihood = problem.likelihood
-        # WS4, 2026-09-18: an owned generator instead of save/restore-the-global-seed. Both are
-        # deterministic for a given seed and don't disturb unrelated code; this one also matches
-        # the generator=-based seeding the rest of the library uses since G4 (modules/seeds.py).
-        # Changes the exact test points a given seed produces (a different bit generator).
+        # an owned generator: deterministic for a given seed, no global random state is touched
+        # (the same generator=-based seeding as the rest of the library, see modules/seeds.py)
         rng = np.random.default_rng(seed)
         parameters = np.vstack([prior.rvs(generator=rng) for _ in range(size)])
 

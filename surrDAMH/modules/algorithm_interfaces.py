@@ -3,24 +3,10 @@
 """
 Backend-neutral interfaces used by the sampling algorithms.
 
-This module is intended as a first step towards separating:
-- algorithm logic (MH / DAMH),
-- runtime orchestration,
-- communication backend (MPI / local / in-memory).
-
-At the moment, the concrete implementations live elsewhere, e.g. in
-``surrDAMH.modules.communication`` or in solver / surrogate classes.
-The goal of these protocols is to document the *minimal contract* that
-algorithms actually rely on.
-
-TODO:
-- Update ``modules/algorithms.py`` to depend on these interfaces instead
-  of importing MPI-flavoured communication classes directly.
-- Add local / in-process implementations for standalone sampling.
-- Decide whether shutdown / finalization belongs here or should remain in
-  higher-level runners such as ``process_SAMPLER.py``.
-- Consider splitting solver access into synchronous vs asynchronous
-  variants if future algorithms need non-blocking evaluations.
+The protocols document the *minimal contract* that the algorithms rely on, so that the
+algorithm logic (MH / DAMH) is independent of the communication backend (MPI / local).
+The concrete implementations live in ``surrDAMH.modules.algorithm_interfaces_mpi``,
+``surrDAMH.modules.algorithm_interfaces_local`` and in solver / surrogate classes.
 """
 
 from __future__ import annotations
@@ -35,11 +21,6 @@ from surrDAMH.surrogates.parent import Evaluator
 # Current code accepts both forms:
 # 1) observations only
 # 2) (observations, solver_tag)
-#
-# TODO:
-# - Standardize this across the codebase.
-# - A cleaner long-term option would be a small dataclass such as
-#   ``ObservationResult(observations, solver_tag=0)``.
 ObservationResult = npt.NDArray | tuple[npt.NDArray, int]
 
 
@@ -52,12 +33,6 @@ class AlgorithmConfiguration(Protocol):
     inside the algorithm module. It allows the algorithm code to avoid a direct
     runtime dependency on ``surrDAMH.configuration.Configuration``, which in the
     current codebase pulls in MPI.
-
-    TODO:
-    - Revisit this list once more orchestration logic is moved out of the
-      algorithm module.
-    - Consider splitting file-output related settings from algorithmic settings
-      if a cleaner runtime architecture is introduced later.
     """
 
     # no_parameters/no_observations fix the width of the output format v2 CSV blocks
@@ -84,12 +59,6 @@ class ObservationProvider(Protocol):
     Algorithms currently use only two operations:
     1. provide parameters,
     2. fetch resulting observations.
-
-    TODO:
-    - Clarify whether implementations are allowed to evaluate eagerly in
-      ``set_parameters()`` or only lazily in ``get_observations()``.
-    - Consider renaming to ``ModelEvaluator`` in the future if that reads
-      better than the transport-oriented name "provider".
     """
 
     def set_parameters(self, parameters: npt.ArrayLike) -> None:
@@ -122,11 +91,6 @@ class SnapshotCollector(Protocol):
     - a no-op sink,
     - an in-memory sink,
     - a local trainer / updater hook.
-
-    TODO:
-    - Replace the loose ``list[Any]`` payload with a dedicated snapshot
-      dataclass once the snapshot structure is stabilized.
-    - Decide whether a sink should also expose batching / flush methods.
     """
 
     def send_to_collector(self, data: list[Any]) -> None:
@@ -142,15 +106,6 @@ class EvaluatorProvider(Protocol):
     The current MPI implementation supports asynchronous polling for a new
     evaluator. A local implementation can satisfy the same contract in a much
     simpler way, for example by storing the current evaluator in memory.
-
-    TODO:
-    - Revisit naming: "provider" is neutral, but "source" or
-      ``EvaluatorManager`` may better reflect the intended responsibility.
-    - Decide whether lifecycle methods such as
-      ``get_evaluator_and_terminate()`` should be part of this interface or
-      remain in orchestration code only.
-    - If algorithms never truly need explicit ``request_evaluator()``, it may
-      later be replaced by a pull-only API.
     """
 
     evaluator: Evaluator | None
@@ -161,8 +116,8 @@ class EvaluatorProvider(Protocol):
 
     def announce_waiting(self) -> None:
         """
-        Called right before a blocking ``get_evaluator()`` for the FIRST evaluator of a run
-        (2026-09-22). The MPI provider forwards it to the collector, which then knows the sampler
+        Called right before a blocking ``get_evaluator()`` for the FIRST evaluator of a run.
+        The MPI provider forwards it to the collector, which then knows the sampler
         can produce no more snapshots until served; local providers do nothing.
         """
         ...

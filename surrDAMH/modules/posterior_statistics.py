@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-One persistent estimate of the posterior mean and covariance per chain (C1, author decision D7,
-2026-10-11; ``library_notes/25_robust_by_default_roadmap_2026-10-08.md`` §9).
+One persistent estimate of the posterior mean and covariance per chain.
 
 ``PosteriorStatistics`` holds the running Welford statistics ``(n, mean, M2)`` of the
 post-decision chain states in the prior's INTERNAL space, plus ``n_seen`` (the number of states
@@ -12,13 +11,15 @@ and carry it to the next stage and, through ``carry_over/``, to continued runs. 
 reset. Consumers: the adaptive random walk's shape (``GaussRandomWalk_adaptive``) and the
 Hamiltonian mass ``Hamiltonian(mass="covariance")``.
 
-Stage-end pooling (fixed 2026-10-11): every rank starts a stage with the SAME pooled
+Stage-end pooling: every rank starts a stage with the SAME pooled
 statistics ``S``. :meth:`PosteriorStatistics.begin_stage` remembers ``S`` and opens a per-stage
 increment that :meth:`PosteriorStatistics.update` feeds alongside; at the stage end the runner
 gathers the ranks' increments ``I_r`` (:meth:`PosteriorStatistics.stage_increment_vector`) and
-:meth:`PosteriorStatistics.finish_stage` installs ``S (+) I_1 (+) ... (+) I_R`` (Chan). Before
-the fix the ranks' FULL objects ``S (+) I_r`` were pooled, so ``S`` was counted ``R`` times at
-every stage boundary.
+:meth:`PosteriorStatistics.finish_stage` installs ``S (+) I_1 (+) ... (+) I_R`` (Chan), so ``S``
+is counted once at every stage boundary.
+
+A ``burn_in=True`` stage discounts the pooled statistics at its end (:meth:`PosteriorStatistics.discount`):
+mean and covariance are kept, the weight is reduced.
 
 MPI-free: the runner does the ``Allgather``.
 """
@@ -31,14 +32,14 @@ import numpy.typing as npt
 #: minimum number of pooled states before ``Hamiltonian(mass="covariance")`` uses the
 #: statistics (the adaptive random walk's default ``warmup``); fewer -> identity mass
 MASS_MIN_STATES = 100
-#: C1b (2026-10-11) placeholder: after a ``burn_in=True`` stage the pooled statistics keep the
+#: Placeholder value: after a ``burn_in=True`` stage the pooled statistics keep the
 #: weight of ``burn_in_statistics_count(d) = max(MASS_MIN_STATES, BURN_IN_STATISTICS_PER_DIMENSION * d)``
 #: states (mean and covariance unchanged, see :meth:`PosteriorStatistics.discount`)
 BURN_IN_STATISTICS_PER_DIMENSION = 10
 
 
 def burn_in_statistics_count(d: int) -> int:
-    """Effective count the statistics keep after a burn-in stage (C1b): ``max(100, 10 d)``."""
+    """Effective count the statistics keep after a burn-in stage: ``max(100, 10 d)``."""
     return max(MASS_MIN_STATES, BURN_IN_STATISTICS_PER_DIMENSION * int(d))
 
 
@@ -54,17 +55,14 @@ class PosteriorStatistics:
         M2   += outer(diff, x - mean)
 
     so that ``mean`` is the sample mean and ``M2 / (n - 1)`` the unbiased sample covariance of
-    the states seen so far. The arithmetic is exactly the one ``GaussRandomWalk_adaptive`` used
-    for its own statistics before C1, so an adaptive random-walk stage that reads a fresh object
-    is bit-identical to the code before C1.
+    the states seen so far.
     """
 
     def __init__(self, d: int) -> None:
         self.d = int(d)
         self.n = 0
         #: states ever added (Welford updates, pooled increments); NOT reduced by :meth:`discount`.
-        #: Used only for the shrinkage weight of :meth:`shrunk_covariance` (author decision 1,
-        #: 2026-10-11)
+        #: Used only for the shrinkage weight of :meth:`shrunk_covariance`.
         self.n_seen = 0
         self.mean = np.zeros(self.d)
         self.M2 = np.zeros((self.d, self.d))
@@ -107,13 +105,13 @@ class PosteriorStatistics:
         Install IN PLACE ``start (+) I_1 (+) ... (+) I_R``: the statistics at :meth:`begin_stage`
         Chan-combined with the gathered :meth:`stage_increment_vector` rows of all ``R`` chains
         (one :meth:`pooled_rows` call over ``[start, I_1, ..., I_R]``; an empty start is left out,
-        which makes a run's first stage the plain pooling of the ranks' rows, as before). ``n_seen``
+        so a run's first stage is the plain pooling of the ranks' rows). ``n_seen``
         becomes ``start.n_seen + sum_r n_r``. Every rank gets the same result (same start, same
         rows). Ends the stage's increment tracking.
 
         With ONE row (local runner, one-sampler MPI run) this object already holds exactly
         ``start (+) I_1`` (it saw exactly those states); it is re-pooled as a single row, the
-        formula used before the fix, so a one-chain run is bit-identical to before.
+        same formula.
         """
         if self._stage_start is None:
             raise RuntimeError("finish_stage() called without begin_stage()")
@@ -144,9 +142,7 @@ class PosteriorStatistics:
             mean  = sum_r n_r mean_r / N
             M2    = sum_r M2_r + sum_r n_r (mean_r - mean)(mean_r - mean)^T
 
-        which gives exactly the statistics of the concatenated states (the formula
-        ``GaussRandomWalk_adaptive.set_pooled_state`` used before C1, operation for operation).
-        ``None`` if ``N == 0``.
+        which gives exactly the statistics of the concatenated states. ``None`` if ``N == 0``.
         """
         total = float(counts.sum())
         if total <= 0:
@@ -194,14 +190,14 @@ class PosteriorStatistics:
     def discount(self, n_eff: int) -> int | None:
         """
         Reduce the WEIGHT of the statistics to ``n_eff`` states, keeping the mean and the
-        covariance (C1b burn-in discount)::
+        covariance (burn-in discount)::
 
             M2 <- M2 * (n_eff - 1) / (n - 1),    n <- n_eff     (only if n > n_eff)
 
         so ``M2 / (n - 1)`` and ``mean`` are unchanged, and later states (Welford updates, pooling)
         outweigh the discounted ones as if only ``n_eff`` states had been seen. ``n_seen`` is NOT
         changed, so the shrinkage of :meth:`shrunk_covariance` (``delta = min(1, 2d/n_seen)``)
-        does not grow after a burn-in (author decision 1, 2026-10-11). Returns the previous ``n``
+        does not grow after a burn-in. Returns the previous ``n``
         if a discount was applied, else ``None``.
         """
         n_eff = int(n_eff)
@@ -250,17 +246,17 @@ class PosteriorStatistics:
         """
         ``(C_reg, tr C / d, delta)`` or ``None`` when no covariance can be formed (``n < 2``, a
         non-finite statistic, or a chain that never moved: ``tr C <= 0``). With
-        ``C = M2 / (n - 1)`` and ``N = max(n, n_seen)`` (the UNDISCOUNTED count of states seen,
-        author decision 1, 2026-10-11; ``N == n`` unless a burn-in discount was applied)::
+        ``C = M2 / (n - 1)`` and ``N = max(n, n_seen)`` (the UNDISCOUNTED count of states seen;
+        ``N == n`` unless a burn-in discount was applied)::
 
             delta = min(1, 2d/N)
             C     = (1 - delta) C + delta (tr C / d) I       [Ledoit-Wolf-style shrinkage]
             C_reg = C + 1e-6 (tr C / d) I                    [relative ridge]
 
         This is the estimator ``GaussRandomWalk_adaptive`` installs as its shape (times
-        ``2.38^2/d``), computed with the same floating-point operations.
+        ``2.38^2/d``).
 
-        ``target`` (2026-11-19): a symmetric positive definite ``(d, d)`` matrix ``C0`` to shrink
+        ``target``: a symmetric positive definite ``(d, d)`` matrix ``C0`` to shrink
         towards instead of the identity (the adaptive random walk passes the non-isotropic
         covariance the user started it with)::
 
@@ -272,7 +268,7 @@ class PosteriorStatistics:
         ``C0 = c I`` it equals the target-free result up to rounding. ``target_cholesky``: the
         lower Cholesky factor of ``C0`` if the caller has it (else computed here). The second
         entry stays ``tr C / d`` of the raw estimate; ``None`` also when ``s`` is not finite or
-        not positive. ``target=None`` (default): the code path above, unchanged (the Hamiltonian
+        not positive. ``target=None`` (default): the target-free formula above (the Hamiltonian
         mass and the exact step's fixed scale read it so).
         """
         d, n = self.d, self.n

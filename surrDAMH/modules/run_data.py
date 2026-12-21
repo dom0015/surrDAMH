@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Reader for one sampling run's on-disk output (**format v2**, see ``docs/outputs.md``
-and ``library_notes/11_output_format_v2_spec.md``).
+Reader for one sampling run's on-disk output (**format v2**, see ``docs/outputs.md``).
 
 ``read_run(output_dir)`` parses everything under ``<output_dir>/sampling_output/`` into a
 single :class:`RunData` object: the run manifest, the per-stage/per-chain ``samples`` and
 ``raw_data`` tables, ``notes``, ``subchain_stats``, ``last_sample`` and the collector's
 ``surrogate_quality*.csv``. It is the only place in the library that knows the on-disk
 column layout; ``surrDAMH.post_processing.Samples`` is a facade on top of it.
-``read_lineage(output_dir)`` (2026-10-08) reads a run made by ``SamplingRun.continue_sampling``
+``read_lineage(output_dir)`` reads a run made by ``SamplingRun.continue_sampling``
 together with every run it continues, as one ``RunData`` (stages concatenated, oldest first).
 
 Format v2 in one paragraph: every CSV has a header row; ``samples`` is
@@ -20,8 +19,7 @@ surrogate block NaN wherever no surrogate value exists.
 
 A directory without ``run_manifest.json``, or with a ``format_version`` other than
 :data:`surrDAMH.modules.manifest.FORMAT_VERSION`, is refused with
-:class:`~surrDAMH.modules.manifest.RunFormatError`. There is no converter and no escape
-hatch (author decision 6, 2026-09-17).
+:class:`~surrDAMH.modules.manifest.RunFormatError`. There is no converter.
 """
 
 from __future__ import annotations
@@ -60,8 +58,8 @@ class RunData:
       when ``read_run(..., load_raw_data=False)`` skipped it);
     * ``subchain_stats[i] is None`` for a non-DAMH stage;
     * ``adaptive_stats[i] is None`` for a stage whose proposal did not adapt;
-    * ``carry_over[i] is None`` for a non-adaptive stage, and for an adaptive one whose
-      ``sampling_output/carry_over/<stage>.npz`` is missing (a run that predates it);
+    * ``carry_over[i] is None`` when ``sampling_output/carry_over/<stage>.npz`` is missing
+      (every stage writes it);
     * ``notes[i]`` is an empty ``DataFrame`` for a stage that wrote no notes.
     """
 
@@ -82,7 +80,7 @@ class RunData:
     surrogate_quality: pd.DataFrame | None
     surrogate_quality_test: pd.DataFrame | None
     raw_data_loaded: bool = field(default=True)
-    # lineage of continued runs (2026-10-08, read_lineage); for read_run: this run alone
+    # lineage of continued runs (read_lineage); for read_run: this run alone
     output_dirs: list[str] = field(default_factory=list)       # oldest first, this run last
     stage_output_dir: list[str] = field(default_factory=list)  # [stage] -> output_dir of its run
     same_problem: bool = field(default=True)    # every link of the lineage sampled the same Problem
@@ -134,14 +132,14 @@ def _read_csv_with_header(path: str, expected_columns: list[str] | None) -> pd.D
         raise RunFormatError(
             f"{path}: file is empty, so it has no header row. Output format v2 writes a "
             f"header when the file is created; this file was not written by format v"
-            f"{FORMAT_VERSION} (no converter exists, decision 6)."
+            f"{FORMAT_VERSION} (there is no converter)."
         ) from exc
     if expected_columns is not None and list(frame.columns) != list(expected_columns):
         raise RunFormatError(
             f"{path}: unexpected CSV header.\n"
             f"  expected (format v{FORMAT_VERSION}): {list(expected_columns)}\n"
             f"  found:                              {list(frame.columns)}\n"
-            f"There is no converter for other layouts (decision 6)."
+            f"There is no converter for other layouts."
         )
     return frame
 
@@ -159,9 +157,9 @@ def _read_manifest(output_dir: str) -> dict:
     if not os.path.isfile(path):
         raise RunFormatError(
             f"{path} not found: this is not a surrDAMH output format v{FORMAT_VERSION} "
-            f"directory (a run older than the manifest, or not an output directory at all). "
-            f"Pre-v{FORMAT_VERSION} runs cannot be read -- there is no converter "
-            f"(author decision 6, 2026-09-17); re-run the sampling to obtain v{FORMAT_VERSION} output."
+            f"directory (a run without a manifest, or not an output directory at all). "
+            f"Runs written before format v{FORMAT_VERSION} cannot be read -- there is no converter; "
+            f"re-run the sampling to obtain v{FORMAT_VERSION} output."
         )
     with open(path) as f:
         manifest = json.load(f)
@@ -171,9 +169,8 @@ def _read_manifest(output_dir: str) -> dict:
     if found != FORMAT_VERSION:
         raise RunFormatError(
             f"{path}: output format_version {found!r}, expected {FORMAT_VERSION}. "
-            f"Runs written in another format cannot be read -- there is no converter "
-            f"(author decision 6, 2026-09-17); re-run the sampling to obtain "
-            f"v{FORMAT_VERSION} output."
+            f"Runs written in another format cannot be read -- there is no converter; "
+            f"re-run the sampling to obtain v{FORMAT_VERSION} output."
         )
     return manifest
 
@@ -301,13 +298,13 @@ def read_run(output_dir: str, load_raw_data: bool = True) -> RunData:
         stats = _concat_rank_csvs(os.path.join(sampling_dir, "subchain_stats", stage_name))
         subchain_stats.append(None if stats.empty else stats)
 
-        # written only by a stage whose proposal adapts (2026-09-20); absent for every other
-        # stage and for every run produced before adaptive_stats existed -> None, not an error
+        # written only by a stage whose proposal adapts; absent for every other
+        # stage -> None, not an error
         adaptation = _concat_rank_csvs(os.path.join(sampling_dir, "adaptive_stats", stage_name))
         adaptive_stats.append(None if adaptation.empty else adaptation)
 
-        # written only by sampler rank 0 / run_local, once per adaptive stage (2026-09-21);
-        # None for a non-adaptive stage or a run that predates carry_over/ -- never an error
+        # written by sampler rank 0 / the local runner, once per stage;
+        # None when the file is missing -- never an error
         carry_over.append(load_carry_over(output_dir, stage_name))
 
         raw_dir = os.path.join(sampling_dir, "raw_data", stage_name)
@@ -349,13 +346,13 @@ def read_run(output_dir: str, load_raw_data: bool = True) -> RunData:
 
 
 # ---------------------------------------------------------------------------------------
-# lineages of continued runs (2026-10-08)
+# lineages of continued runs
 # ---------------------------------------------------------------------------------------
 def _previous_link(manifest: dict) -> tuple[str | None, bool]:
     """
     ``(previous output_dir, same_problem)`` of one run, ``(None, True)`` for a run that is not a
     continuation. ``SamplingRun.continue_sampling`` records the link in ``manifest["lineage"]``;
-    the old manual continuation (``Configuration(initial_sample_type="continued",
+    a manual continuation (``Configuration(initial_sample_type="continued",
     continued_from_dir=...)``) only in ``manifest["continued_from"]["dir"]``, without saying
     whether the problem was the same -- such a link counts as ``same_problem=False``.
     """
@@ -423,7 +420,7 @@ def read_lineage(output_dir: str, load_raw_data: bool = True) -> RunData:
     Raises:
         RunFormatError: a run of the lineage cannot be read; the runs disagree on
             ``no_parameters``/``no_observations``; or two runs use the same stage name (a lineage
-            made with the old manual continuation, ``initial_sample_type="continued"`` without a
+            made by a manual continuation, ``initial_sample_type="continued"`` without a
             stage-index offset) -- read the newest run alone with ``read_run`` /
             ``Samples(..., include_previous=False)`` then.
     """
@@ -442,7 +439,7 @@ def read_lineage(output_dir: str, load_raw_data: bool = True) -> RunData:
             if name in owner:
                 raise RunFormatError(
                     f"lineage of {newest.output_dir}: stage name {name!r} is used by both {owner[name]} and "
-                    f"{run.output_dir} (a lineage made with the old manual continuation, without a "
+                    f"{run.output_dir} (a lineage made by a manual continuation, without a "
                     f"stage-index offset); read this run alone with include_previous=False.")
             owner[name] = run.output_dir
     last_sample: dict[str, np.ndarray] = {}

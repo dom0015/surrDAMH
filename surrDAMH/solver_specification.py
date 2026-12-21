@@ -39,11 +39,11 @@ class SolverSpec:
     fields, so a subclass needs no importable module there; objects of user classes inside
     ``solver_parameters`` do (their module must be on ``PYTHONPATH``).
     """
-    # Maintainer note (M18/WS5): the path is made absolute here, on the launching rank,
+    # Maintainer note: the path is made absolute here, on the launching rank,
     # because process_SOLVER broadcasts this object to spawned children that inherit neither
     # sys.path nor (reliably) the working directory. resolve_module_path() is also called by
-    # Problem.__init__ for subclasses that define their own __init__ and thereby
-    # skip __post_init__ (see the toy_examples SolverSpec* classes).
+    # Problem.__init__ for subclasses whose own __init__ does not call the dataclass
+    # __init__ and thereby skips __post_init__.
     solver_module_path: str
     solver_module_name: str
     solver_class_name: str
@@ -57,9 +57,8 @@ class SolverSpec:
         Make ``solver_module_path`` absolute (in place) and return it.
 
         Idempotent, and safe to call from any rank that still has the launching working
-        directory. Subclasses that define their own ``__init__`` (the ``toy_examples``
-        ``SolverSpec*`` classes used to, before WS5) never run ``__post_init__``, which is
-        why ``Problem.__init__`` calls this explicitly as well.
+        directory. A subclass whose own ``__init__`` does not call the dataclass ``__init__``
+        never runs ``__post_init__``, which is why ``Problem.__init__`` calls this as well.
         """
         self.solver_module_path = os.path.abspath(self.solver_module_path)
         return self.solver_module_path

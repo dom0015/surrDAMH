@@ -8,11 +8,8 @@ This module is intentionally standalone-friendly:
 - no process/rank assumptions,
 - synchronous control flow.
 
-It is meant as the next step after introducing
-``surrDAMH.modules.algorithm_interfaces``.
-
-The classes here are small building blocks that can later be used by a
-standalone sampling runner without modifying the algorithmic core.
+The classes implement ``surrDAMH.modules.algorithm_interfaces`` and are the building
+blocks of the standalone (MPI-free) sampling runner.
 
 Provided implementations:
 - ``LocalSolverAdapter``: wraps a local ``Solver`` as an ``ObservationProvider``
@@ -20,15 +17,6 @@ Provided implementations:
 - ``InMemorySnapshotSink``: stores snapshots in memory
 - ``LocalEvaluatorProvider``: simple evaluator holder / swapper
 - ``LocalSurrogateManager``: in-process snapshot sink + evaluator provider
-
-TODO:
-- Add a dedicated standalone runner that wires these services into MH / DAMH.
-- Decide whether ``LocalSurrogateManager`` should stay synchronous or gain a
-  buffered / batched update mode.
-- Replace the loose snapshot payload with a shared snapshot dataclass in the
-  wider codebase.
-- If standalone multi-chain execution is added later, extract reduction /
-  aggregation logic into a separate service instead of growing this module.
 """
 
 from __future__ import annotations
@@ -60,10 +48,6 @@ class LocalSnapshot:
 
     This dataclass does not change that external contract; it only makes the
     local implementations easier to read and maintain.
-
-    TODO:
-    - Promote this concept into a shared snapshot type once algorithms and
-      backends are refactored to use structured payloads directly.
     """
 
     parameters: npt.NDArray
@@ -108,10 +92,6 @@ class LocalSolverAdapter(ObservationProvider):
     - The wrapped solver may return observations only, or
       ``(observations, solver_tag)``.
     - This adapter intentionally does not modify that behaviour.
-
-    TODO:
-    - If solver result handling is standardized later, normalize the return
-      value here into a single result type.
     """
 
     def __init__(self, solver: Solver) -> None:
@@ -184,14 +164,9 @@ class LocalEvaluatorProvider(EvaluatorProvider):
     - an optional pending evaluator that will replace the current one when
       requested via ``get_evaluator()``.
 
-    This is intentionally simpler than the MPI version. There is no message
-    passing; instead, orchestration code can call ``set_evaluator()`` whenever
-    a new evaluator becomes available.
-
-    TODO:
-    - Decide whether the explicit request/poll semantics should be preserved in
-      standalone mode, or whether a simpler "always get latest evaluator"
-      approach would be clearer.
+    This is simpler than the MPI version. There is no message passing;
+    orchestration code calls ``set_evaluator()`` whenever a new evaluator becomes
+    available.
     """
 
     def __init__(self, evaluator: Evaluator | None = None) -> None:
@@ -206,7 +181,7 @@ class LocalEvaluatorProvider(EvaluatorProvider):
     def request_evaluator(self) -> None:
         self._request_pending = True
 
-    def announce_waiting(self) -> None:  # no collector to inform (2026-09-22)
+    def announce_waiting(self) -> None:  # no collector to inform
         return None
 
     def evaluator_is_available(self) -> bool:
@@ -251,14 +226,8 @@ class LocalSurrogateManager(SnapshotCollector, EvaluatorProvider):
     - the newest evaluator is exposed through the ``EvaluatorProvider`` API.
 
     This is deliberately simpler than the current collector loop in
-    ``process_COLLECTOR.py``. It is not a drop-in replacement for MPI
-    orchestration yet, but it captures the same *core local responsibility*.
-
-    TODO:
-    - Consider adding optional batching to better mimic collector behaviour.
-    - Consider keeping quality-monitoring metrics here in the future.
-    - If one wants exact parity with the collector, introduce a separate local
-      runner that calls training only at specific synchronization points.
+    ``process_COLLECTOR.py``. It is not a replacement for the MPI
+    orchestration, but it covers the same core local responsibility.
     """
 
     def __init__(
@@ -272,11 +241,11 @@ class LocalSurrogateManager(SnapshotCollector, EvaluatorProvider):
         error_model_from_snapshots: bool = True,
     ) -> None:
         self.updater = updater
-        # S1 (2026-10-09): held-out (parameters, observations) pooled with the updater's snapshots for
+        # held-out (parameters, observations) pooled with the updater's snapshots for
         # the error model attached to every trained evaluator; one row (no_snapshots_used,
         # error_bias_norm, error_cov_trace) per retraining in error_model_history
         self.error_model_heldout = error_model_heldout
-        # 2026-11-18: False when no stage uses the model: held-out rows only, none without a held-out set
+        # False when no stage uses the model: held-out rows only, none without a held-out set
         self.error_model_from_snapshots = error_model_from_snapshots
         self.error_model_history: list[tuple[int, float, float]] = []
         self.min_snapshots_initial = min_snapshots_initial
@@ -285,7 +254,7 @@ class LocalSurrogateManager(SnapshotCollector, EvaluatorProvider):
         self.evaluator: Evaluator | None = None
         self._pending_evaluator: Evaluator | None = None
         self._request_pending = False
-        self._version_counter = 0  # 2026-10-23: Evaluator.version of every evaluator trained here
+        self._version_counter = 0  # Evaluator.version of every evaluator trained here
 
         self.no_snapshots_total = 0
         self.no_snapshots_used = 0
@@ -303,7 +272,7 @@ class LocalSurrogateManager(SnapshotCollector, EvaluatorProvider):
             if len(parameters) > 0:
                 # same rule as process_COLLECTOR: an updater that restored these snapshots itself
                 # (training_data_loaded, set by load_state/load_training_data) already holds them,
-                # so they are counted but not added a second time (2026-10-08)
+                # so they are counted but not added a second time
                 if not getattr(self.updater, "training_data_loaded", False):
                     self.updater.add_data(parameters, observations, multiplicity)
                 self.no_snapshots_total = int(len(parameters))
@@ -312,7 +281,7 @@ class LocalSurrogateManager(SnapshotCollector, EvaluatorProvider):
     def request_evaluator(self) -> None:
         self._request_pending = True
 
-    def announce_waiting(self) -> None:  # no collector to inform (2026-09-22)
+    def announce_waiting(self) -> None:  # no collector to inform
         return None
 
     def evaluator_is_available(self) -> bool:
@@ -321,8 +290,8 @@ class LocalSurrogateManager(SnapshotCollector, EvaluatorProvider):
 
         Same semantics as the MPI ``CommEvaluator_sampler``: "a new evaluator can
         be obtained immediately", not "an evaluator exists". Reporting the latter
-        made DAMH-SMU treat the surrogate as changed on every sub-chain step
-        (3 surrogate calls per step instead of 1, see findings A27/M25).
+        would make DAMH-SMU treat the surrogate as changed on every sub-chain step
+        (3 surrogate calls per step instead of 1).
         """
         return self._pending_evaluator is not None
 
@@ -331,7 +300,7 @@ class LocalSurrogateManager(SnapshotCollector, EvaluatorProvider):
             self.evaluator = self._pending_evaluator
             self._pending_evaluator = None
         if self.evaluator is None:
-            # same rule as the MPI collector (2026-09-22): a surrogate stage that starts before
+            # same rule as the MPI collector: a surrogate stage that starts before
             # min_snapshots_initial snapshots exist trains on what there is, with a warning
             if self.no_snapshots_total > 0 and self.no_snapshots_used == 0:
                 print(f"local surrogate manager: a surrogate stage starts with only {self.no_snapshots_total} "
@@ -381,7 +350,7 @@ class LocalSurrogateManager(SnapshotCollector, EvaluatorProvider):
         cond_update = (
             self.no_snapshots_used > 0
             and new_snapshots >= self.min_snapshots_to_update
-            and self.updater.needs_retraining(new_snapshots)  # 2026-09-23: no identical refits
+            and self.updater.needs_retraining(new_snapshots)
         )
 
         if cond_init or cond_update:
@@ -390,11 +359,11 @@ class LocalSurrogateManager(SnapshotCollector, EvaluatorProvider):
             self.snapshot_count_since_last_update = 0
             self._pending_evaluator = self.updater.get_evaluator()
             self._version_counter += 1
-            self._pending_evaluator.version = self._version_counter  # 2026-10-23: as the collector's index
+            self._pending_evaluator.version = self._version_counter  # as the collector's index
             self._attach_error_model(self._pending_evaluator)
 
     def _attach_error_model(self, evaluator: Evaluator) -> None:
-        """S1: the same estimation as the collector (``modules.error_model.attach_error_model``)."""
+        """The same estimation as the collector (``modules.error_model.attach_error_model``)."""
         if not self.error_model_from_snapshots and self.error_model_heldout is None:
             evaluator.error_model = model = None
         else:

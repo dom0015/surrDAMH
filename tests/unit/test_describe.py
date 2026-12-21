@@ -104,7 +104,7 @@ def test_describe_block_stays_short_for_a_three_stage_run():
 def test_stage_describe_warns_about_adaptation_in_counted_stage():
     from surrDAMH.proposals import PCN, Hamiltonian
     text = Stage(algorithm="MH", proposal=Hamiltonian(), max_evaluations=10).describe()
-    assert "WARNING: the proposal adapts" in text and "bias has been measured" in text
+    assert "WARNING: the proposal adapts" in text and "can bias the samples" in text
     assert "burn_in=True" in text and "Hamiltonian(step_size=...)" in text
     assert "PCN(beta=...)" in Stage(algorithm="MH", proposal=PCN(), max_evaluations=10).describe()
 

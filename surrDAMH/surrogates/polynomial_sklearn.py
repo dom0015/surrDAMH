@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-Created on Wed Jan 22 10:15:50 2020
-
-@author: simona
-"""
+"""Polynomial regression surrogate: ``PolynomialSklearnUpdater`` and its evaluator."""
 
 import math
 
@@ -17,7 +13,7 @@ from sklearn.preprocessing import PolynomialFeatures, StandardScaler
 from surrDAMH.surrogates.parent import Evaluator, Updater, WeightingPolicy
 from surrDAMH.surrogates.reuse import import_torch, register_updater
 
-#: Default ridge penalty (finding 3.10). Small enough that the fit stays essentially the
+#: Default ridge penalty. Small enough that the fit stays essentially the
 #: least-squares one on well-conditioned data (see ``PolynomialSklearnUpdater.__init__``).
 DEFAULT_RIDGE_ALPHA = 1e-6
 
@@ -35,25 +31,24 @@ class PolynomialSklearnEvaluator(Evaluator):
     def __call__(self, datapoints: npt.NDArray):
         """Evaluates the surrogate model: ``(n, no_parameters) -> (n, no_observations)``.
 
-        The ``reshape`` is required by ``Ridge`` (and not by the ``LinearRegression`` it
-        replaced): for ``no_observations == 1`` it ravels the targets internally and its
-        ``predict`` returns ``(n,)``, which would silently break the WS6 evaluator contract
-        (``12_evaluator_contract_spec.md`` §2) and, through broadcasting, every caller.
+        The ``reshape`` is required by ``Ridge``: for ``no_observations == 1`` it ravels the
+        targets internally and its ``predict`` returns ``(n,)``, which would break the
+        ``Evaluator`` contract (output ``(n, no_observations)``) and, through broadcasting,
+        every caller.
         """
         datapoints = datapoints.reshape(-1, self.no_parameters)
         return np.asarray(self.model.predict(datapoints)).reshape(-1, self.no_observations)
 
 
-# Maintainer notes (moved out of the class docstring on 2026-09-22):
+# Maintainer notes:
 # - Pipeline StandardScaler -> PolynomialFeatures -> Ridge. The degree grows automatically as
 #   snapshots accumulate (get_evaluator() refits from scratch whenever the snapshot count
 #   increased), capped by max_degree AND by the snapshot count: the degree used is the largest d
-#   with num_polynomial_terms(no_parameters, d) < num_snapshots (finding 3.10), so the model never
-#   has more terms than snapshots and falls back to a constant fit while there are too few. It
-#   used to start at degree 1 unconditionally (a hyperplane through a single point).
+#   with num_polynomial_terms(no_parameters, d) < num_snapshots, so the model never
+#   has more terms than snapshots and falls back to a constant fit while there are too few.
 # - Standardization + ridge keep the normal equations conditioned for degree >= 3 in more than a
-#   couple of dimensions (finding 3.10). Numerical change only: the surrogate sits inside DAMH's
-#   delayed-acceptance correction, which is exact whatever the surrogate returns.
+#   couple of dimensions. The surrogate sits inside DAMH's delayed-acceptance correction, which
+#   is a valid MH step whatever the surrogate returns.
 # - alpha: Ridge minimizes ||y - Xw||^2 + alpha*||w||^2; with standardized features (all O(1))
 #   the default 1e-6 shifts the eigenvalues of X^T X far below the data term for any
 #   non-degenerate design, yet keeps the solve finite when the design is rank-deficient
@@ -137,12 +132,10 @@ class PolynomialSklearnUpdater(Updater):  # initiated by COLLECTOR
         Highest degree the current snapshot count affords: the largest ``d <= max_degree``
         with ``num_polynomial_terms(d) < num_snapshots``.
 
-        This is the pre-existing escalation rule ("grow to ``d+1`` once there are more
-        snapshots than a degree-``d+1`` polynomial has terms"), applied from degree 0 up
-        instead of from a hard-coded starting degree of 1 -- which is exactly the
-        minimum-snapshot rule (finding 3.10): the number of terms is then always strictly
-        below the number of snapshots, at every degree including the first. The result is
-        monotone in ``num_snapshots``, which only grows, so the degree never drops.
+        The degree grows to ``d+1`` once there are more snapshots than a degree-``d+1`` polynomial
+        has terms, starting from degree 0, so the number of terms is always strictly below the
+        number of snapshots. The result is monotone in ``num_snapshots``, which only grows, so
+        the degree never drops.
         """
         degree = 0
         while (degree < self.max_degree
@@ -176,13 +169,13 @@ class PolynomialSklearnUpdater(Updater):  # initiated by COLLECTOR
             self.num_snapshots_current = self.num_snapshots
         return PolynomialSklearnEvaluator(self.no_parameters, self.no_observations, self.model)
 
-    # --- persistence (2026-10-08): makes the updater restorable by SurrogateRestart and
+    # --- persistence: makes the updater restorable by SurrogateRestart and
     # surrogates.reuse.SurrogateReused, so a continued run (SamplingRun.continue_sampling) can start
     # from it. The state is the stored snapshots plus the constructor arguments; the ridge fit is
     # deterministic, so it is redone from the snapshots on the first get_evaluator().
 
     def get_training_data_arrays(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """The stored ``(parameters, observations, multiplicity)`` (copies); used by the S1 error model."""
+        """The stored ``(parameters, observations, multiplicity)`` (copies); used by the error model."""
         return self.par.copy(), self.obs.copy(), self.mul.copy()
 
     def get_initial_snapshots(self) -> list[npt.NDArray] | None:

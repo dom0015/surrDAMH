@@ -15,8 +15,7 @@ class GaussianMixture(Distribution):
     No ``transform`` override (identity: internal space == physical space).
 
     Notes:
-        Known, currently-unfixed edge cases (pinned by ``tests/unit/test_distributions.py``,
-        see ``library_notes/10_manual_review_notes.md`` §3, finding 1.11): far from every
+        Known edge cases: far from every
         component, ``logpdf`` returns ``-inf`` (``log(0)``, no warning) and
         ``grad_logpdf`` returns an all-zero vector instead of pointing back towards the
         mixture; ``rvs(n)`` returns shape ``(n, d)`` even for the default ``n=1``, unlike
@@ -73,9 +72,8 @@ class GaussianMixture(Distribution):
     def rvs(self, n: int = 1, generator: np.random.Generator | None = None) -> npt.NDArray:
         """Generate random samples from the Gaussian mixture.
 
-        ``generator`` (G4): draw both the component choice and the component sample from this
-        ``np.random.Generator`` instead of the global, unseeded NumPy RNG. ``None`` keeps the
-        historical global-RNG behaviour bit-for-bit.
+        ``generator``: draw both the component choice and the component sample from this
+        ``np.random.Generator`` instead of the global, unseeded NumPy RNG.
         """
         samples = []
         # Choose which component to sample from based on the weights

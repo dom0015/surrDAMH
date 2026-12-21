@@ -33,13 +33,13 @@ POSTERIOR_AFFECTING_FIELDS: frozenset[str] = frozenset({
     "algorithm", "proposal", "subchain_length", "surrogate_model_updates",
     "use_only_surrogate", "is_excluded", "burn_in", "exact_step_probability", "audit_prerejected",
     "polyak_averaging", "surrogate_error_model", "exact_step_scale",
-    "exact_step_proposal", "installation",  # 2026-10-23, paper §6.5
+    "exact_step_proposal", "installation",
 })
 
-#: Values of ``Stage.exact_step_proposal`` (2026-10-23, paper §6.5).
+#: Values of ``Stage.exact_step_proposal``.
 _EXACT_STEP_PROPOSALS: tuple[str, ...] = ("random_walk", "prior")
 
-#: Stage fields of the S2 safety components (2026-10-09); only meaningful on a DAMH stage.
+#: Stage fields that are only meaningful on a DAMH stage.
 _S2_FIELDS: tuple[str, ...] = ("exact_step_probability", "audit_prerejected")
 
 
@@ -84,79 +84,58 @@ class Stage:
             stage), but this stage's samples are left out of the posterior by default. Both flags
             only set the default ``include = 0`` of the report's ``selection.json``; every chain
             stays visible in the report. ``burn_in`` and ``is_excluded`` exclude each other. Default: ``False``.
-        exact_step_probability: DAMH only, in ``[0, 1]``: probability that an outer iteration is
-            an EXACT Metropolis-Hastings step instead of the delayed-acceptance step -- the
-            proposal comes from a separate adaptive random walk (started from the carried
-            ``scale`` when there is one, adapted on its own exact acceptances, never carried
-            over) and is accepted with the exact likelihood; the surrogate only pre-scores it.
-            The chain then follows the mixture of two kernels that both keep the exact posterior
-            invariant, so it is exact for any surrogate, and it can move into regions the
-            surrogate wrongly rules out (note 22's "blind spot"), also in a frozen stage. Cost:
-            one exact evaluation per exact step (they count towards ``max_evaluations``). The
-            stage proposal is not adapted on exact steps. Default: ``0.0`` (off).
-        audit_prerejected: DAMH only, in ``[0, 1]``: probability that a proposal the surrogate
-            pre-rejected is evaluated with the exact model anyway. The decision is not revisited
-            (the chain's law is unchanged); the evaluation is written to ``raw_data`` as an
-            ``audited`` row and sent to the collector as a training snapshot with multiplicity 0,
-            and audits where the exact log-likelihood exceeds the surrogate's by more than
-            ``AUDIT_HIDDEN_NATS`` (5 nats) are counted as ``audit_hidden`` in ``notes``. Cost: one
-            exact evaluation per audit (counted towards ``max_evaluations``). On a frozen stage
-            (``surrogate_model_updates=False``) the audit only measures: nothing retrains on it.
-            Default: ``0.0`` (off).
-        exact_step_scale: DAMH only, used only with ``exact_step_probability > 0``: ``None``
-            (default) = the exact step's random walk is adaptive as described above; a positive
-            number ``s`` = it is NON-adaptive with the fixed covariance ``s * (2.38^2 / d) *
-            Sigma_hat``, where ``Sigma_hat`` is the chain's shared posterior-statistics covariance
-            estimate at the stage start (the identity, with a printed note, while the statistics
-            hold fewer than 100 states or give no usable covariance). Resolved per chain at stage
-            start; recorded in the manifest's ``proposal_resolution``. Default: ``None``.
-        exact_step_proposal: DAMH only, used only with ``exact_step_probability > 0`` (2026-10-23,
-            paper §6.5): ``"random_walk"`` (default) = the exact step's random walk described above;
-            ``"prior"`` = the exact step proposes ``y ~ prior`` (an independence sampler drawn in the
-            internal space from the exact-proposal stream ``seed0 + 5``) and accepts with
-            ``min{1, L(y)/L(x)}`` -- the prior cancels against the proposal; nothing adapts. Under a
-            log-likelihood bounded above it makes the stage's kernels simultaneously uniformly
-            ergodic (paper thm:prior-step). A draw outside the prior bound is rejected unevaluated. Refused
-            together with ``exact_step_scale`` (``ValueError``); reset with a warning on an MH stage.
-            Recorded in the manifest's ``proposal_resolution`` (``exact_step_proposal: "prior"``).
-            Default: ``"random_walk"``.
-        installation: ``None`` (default: every received surrogate version is installed at the next
-            poll, as always), or an installation rule from ``surrDAMH.installation`` (2026-10-23,
-            paper §6.5) that makes the installed surrogate satisfy diminishing adaptation:
+        exact_step_probability: (experimental) DAMH only, in ``[0, 1]``: probability that an
+            outer iteration is an exact Metropolis-Hastings step with its own proposal (see
+            ``exact_step_proposal``) instead of the delayed-acceptance step. Each exact step costs
+            one exact evaluation (counted towards ``max_evaluations``). The stage proposal is not
+            adapted on exact steps. Default: ``0.0`` (off).
+        audit_prerejected: (experimental) DAMH only, in ``[0, 1]``: probability that a proposal
+            the surrogate pre-rejected is evaluated with the exact model anyway. The chain is
+            unchanged; the evaluation is written to ``raw_data`` as an ``audited`` row and sent to
+            the collector as a training snapshot with multiplicity 0. Audits where the exact
+            log-likelihood exceeds the surrogate's by more than ``AUDIT_HIDDEN_NATS`` (5 nats) are
+            counted as ``audit_hidden`` in ``notes``. Each audit costs one exact evaluation
+            (counted towards ``max_evaluations``). Default: ``0.0`` (off).
+        exact_step_scale: (experimental) DAMH only, used only with ``exact_step_probability > 0``:
+            ``None`` = the exact step's random walk adapts on its own exact acceptances (started
+            from the carried ``scale`` when there is one, never carried over); a positive number
+            ``s`` = it is fixed with covariance ``s * (2.38^2 / d) * Sigma_hat``, ``Sigma_hat`` =
+            the chain's posterior covariance estimate at stage start (the identity, with a printed
+            note, while fewer than 100 states have been seen). Recorded in the manifest's
+            ``proposal_resolution``. Default: ``None``.
+        exact_step_proposal: (experimental) DAMH only, used only with ``exact_step_probability > 0``:
+            ``"random_walk"`` = the exact step's random walk described above; ``"prior"`` = the
+            exact step proposes ``y ~ prior`` (drawn in the internal space from the stream
+            ``seed0 + 5``) and accepts with ``min{1, L(y)/L(x)}``; nothing adapts. A draw outside
+            the prior bound is rejected unevaluated. Cannot be combined with ``exact_step_scale``
+            (``ValueError``). Default: ``"random_walk"``.
+        installation: (experimental) ``None`` (every received surrogate version is installed at
+            the next poll) or a rule from ``surrDAMH.installation``:
             ``RandomisedInstallation(n_lambda, a_lambda)`` installs the newest received version
-            before outer iteration ``n + 1`` only with probability ``lambda_n``, together with the
-            adaptive sub-chain parameters (which otherwise stay frozen between installs);
-            ``AveragedInstallation(j0, a_zeta, weight_box)`` installs the running average with gains
-            ``zeta_j`` of the received versions (projected onto the weight box) and needs fixed
-            sub-chain parameters (``ValueError`` on an adaptive proposal, or on an adaptive exact
-            random walk). Refused together with ``polyak_averaging=True``; reset with a warning on
-            a stage that receives no versions (``surrogate_model_updates=False``). ``notes`` gains
-            ``installations, versions_received`` and the stage writes ``installations/`` (see
-            ``docs/outputs.md``). Default: ``None``.
-        polyak_averaging: install, instead of each surrogate evaluator received during the stage,
-            the running MEAN of the parameters of all evaluators received so far in this stage
-            (weight ``1/k`` for the ``k``-th; restarted at every stage). The installed surrogate
-            then changes by ``O(1/k)`` per update -- the "diminishing adaptation" condition (A5)
-            of the ergodicity argument for on-the-fly retraining (library_notes 18 §6 N1, 20 §6).
-            Meaningful on a stage that receives evaluators (DAMH, or MH with a gradient proposal
-            and ``surrogate_model_updates=True``); ignored elsewhere. Only evaluators exposing a
-            parameter state (``Evaluator.averageable_state``: the neural network) are averaged;
-            others pass through unchanged, with one printed note per stage. Each chain averages
-            the evaluators IT received; chains may receive different subsets of the collector's
-            versions, so their averages can differ. Default: ``False``.
-        surrogate_error_model: use the global Gaussian approximation-error model of the surrogate
-            (S1, ``surrDAMH.modules.error_model``): every SURROGATE log-likelihood of the stage --
-            the DAMH sub-chain, the delayed-acceptance correction, the Hamiltonian potential and its
-            gradient, the S2 exact step's surrogate scoring -- becomes ``N(y; G~(u) + eps,
-            Sigma_noise + Sigma_surr)``, with the residual mean ``eps`` and covariance
-            ``Sigma_surr`` the collector estimated for the installed evaluator (its snapshots plus
-            the held-out set, ``Evaluator.error_model``). The exact likelihood is unchanged and the
-            correction uses the same surrogate likelihood, so a DAMH chain still targets the exact
-            posterior; what changes is which proposals pass the first stage (fewer confident
-            surrogate pre-rejections where the surrogate is poor). Needs a ``Normal`` likelihood
-            (otherwise one printed note and the flag is ignored); an evaluator without an error
-            model is used uncorrected (one printed note per stage). With ``polyak_averaging`` the
-            error model is averaged together with the network. Default: ``False``.
+            before outer iteration ``n + 1`` with probability ``lambda_n``, and the adaptive
+            sub-chain parameters change only at installs; ``AveragedInstallation(j0, a_zeta,
+            weight_box)`` installs the running average of the received versions with gains
+            ``zeta_j`` and needs fixed sub-chain parameters (``ValueError`` otherwise). Cannot be
+            combined with ``polyak_averaging=True``; reset with a warning on a stage that receives
+            no versions. ``notes`` gains ``installations, versions_received`` and the stage
+            writes ``installations/`` (see ``docs/outputs.md``). Default: ``None``.
+        polyak_averaging: (experimental) install the running mean of the parameters of all
+            surrogate evaluators received so far in this stage (weight ``1/k`` for the ``k``-th,
+            restarted at every stage) instead of the newest one. Used on a stage that receives
+            evaluators (DAMH-SMU, or MH with a gradient proposal and
+            ``surrogate_model_updates=True``). Only the neural network is averaged; other
+            evaluators pass through unchanged, with one printed note per stage. Each chain
+            averages the evaluators it received, so the averages of the chains can differ.
+            Default: ``False``.
+        surrogate_error_model: (experimental) replace every surrogate log-likelihood of the stage
+            (DAMH sub-chain, delayed-acceptance correction, Hamiltonian potential and gradient,
+            surrogate scoring of the exact step) by ``N(y; G~(u) + eps, Sigma_noise +
+            Sigma_surr)``, with the residual mean ``eps`` and covariance ``Sigma_surr`` that the
+            collector estimated for the installed evaluator (``Evaluator.error_model``). The exact
+            likelihood is not changed. Needs a ``Normal`` likelihood (otherwise one printed note
+            and the flag is ignored); an evaluator without an error model is used uncorrected (one
+            printed note per stage). With ``polyak_averaging`` the error model is averaged
+            together with the network. Default: ``False``.
         name: set by the library (``alg0000_MH``, ...); the stage's output-directory name. Default: ``None``.
 
     If no stopping rule is given, ``max_evaluations=10`` is used with a printed note.
@@ -170,7 +149,7 @@ class Stage:
     max_samples: int = sys.maxsize
     time_limit: float = np.inf
     subchain_length: int = 1
-    # Tri-state on input, always a plain bool after __post_init__ (WS7, 2026-09-18):
+    # Tri-state on input, always a plain bool after __post_init__:
     #   None  - True for DAMH (DAMH-SMU), False for MH;
     #   True  - keep picking up newer surrogate evaluators during the stage (DAMH sub-chain
     #           surrogate, or the gradient surrogate of an MH stage with a Hamiltonian proposal;
@@ -202,7 +181,7 @@ class Stage:
         """
         True for a ``Hamiltonian`` proposal and for a ``Block``/``Mixture`` containing one. Such a stage is
         handed a surrogate evaluator by both runners, and only such an MH stage may set
-        ``surrogate_model_updates=True`` (WS7).
+        ``surrogate_model_updates=True``.
         """
         return bool(self.proposal.needs_gradients)
 
@@ -233,7 +212,7 @@ class Stage:
 
     def _validate_safety_fields(self) -> None:
         """
-        Check the S2 fields (``exact_step_probability``, ``audit_prerejected``): a real number in
+        Check ``exact_step_probability`` and ``audit_prerejected``: a real number in
         ``[0, 1]`` (``ValueError`` otherwise). On an MH stage a non-zero value is reset to 0 with a
         printed warning (same pattern as ``surrogate_model_updates``): every MH step is exact
         already and there is nothing pre-rejected to audit.
@@ -272,16 +251,15 @@ class Stage:
 
     def _validate_installation(self) -> None:
         """
-        Check ``installation`` (2026-10-23, paper §6.5). Called after ``surrogate_model_updates`` is
+        Check ``installation``. Called after ``surrogate_model_updates`` is
         resolved and ``polyak_averaging`` is a bool.
 
         * not ``None``, a ``RandomisedInstallation`` or an ``AveragedInstallation`` -> ``TypeError``;
-        * together with ``polyak_averaging=True`` -> ``ValueError`` (the legacy running mean and an
-          ``AveragedInstallation`` are two averaging rules; use one or the other);
+        * together with ``polyak_averaging=True`` -> ``ValueError`` (two averaging rules);
         * on a stage that receives no versions (``surrogate_model_updates`` resolved to ``False``: a
           frozen DAMH stage, an MH stage without a gradient proposal that opted in) -> printed
           warning and reset to ``None``;
-        * ``AveragedInstallation`` needs FIXED sub-chain parameters (paper def:averaged): an adaptive
+        * ``AveragedInstallation`` needs FIXED sub-chain parameters: an adaptive
           proposal -> ``ValueError``; with ``exact_step_probability > 0`` the exact step must be the
           prior proposal or the fixed random walk (``exact_step_scale``) -> ``ValueError`` otherwise.
         """
@@ -293,8 +271,8 @@ class Stage:
                             f"from surrDAMH.installation, got {type(rule).__name__}")
         if self.polyak_averaging:
             raise ValueError("Stage: installation and polyak_averaging=True conflict -- polyak_averaging=True is the "
-                             "legacy running mean of the received versions (stage-start network included), "
-                             "AveragedInstallation the paper's rule; set only one of them")
+                             "running mean of the received versions (stage-start network included), "
+                             "AveragedInstallation another averaging rule; set only one of them")
         if not self.surrogate_model_updates:
             print(f"Warning: installation={rule!r} is only used by a stage that receives surrogate versions "
                   "(surrogate_model_updates=True), setting installation=None")
@@ -314,15 +292,15 @@ class Stage:
 
     def _resolve_surrogate_model_updates(self) -> None:
         """
-        Turn the tri-state ``surrogate_model_updates`` into a plain bool (WS7, 2026-09-18).
+        Turn the tri-state ``surrogate_model_updates`` into a plain bool.
 
-        * DAMH: ``None`` means the historical default ``True`` (DAMH-SMU); an explicit value
+        * DAMH: ``None`` means ``True`` (DAMH-SMU); an explicit value
           is kept.
         * MH with a gradient-needing proposal (Hamiltonian, or a block proposal containing
           one): ``None`` means ``False``, i.e. the gradient evaluator is fetched once at stage
           start and kept for the whole stage. ``True`` opts in to polling the collector for a
           newer evaluator once per iteration; only the proposal's gradients change, the
-          accept/reject test still uses the exact model, so the chain stays exact.
+          accept/reject test uses the exact model.
         * Any other MH stage: always ``False``. ``True`` is refused with a warning.
         """
         if self.algorithm != "MH":
@@ -361,7 +339,7 @@ class Stage:
         if self.algorithm == "MH":
             if self.surrogate_model_updates:
                 notes.append("MH stage: subchain_length is not used; surrogate_model_updates refreshes "
-                             "the proposal's gradient surrogate once per iteration (WS7)")
+                             "the proposal's gradient surrogate once per iteration")
             else:
                 notes.append("MH stage: subchain_length/surrogate_model_updates are not used")
         if self.algorithm == "DAMH" and self.audit_prerejected > 0.0:
@@ -378,7 +356,7 @@ class Stage:
                              "at stage start; identity while fewer than 100 states have been seen)")
             else:
                 notes.append("exact_step_scale is not used (exact_step_probability=0)")
-        if self.algorithm == "DAMH" and self.exact_step_proposal == "prior":  # 2026-10-23, paper §6.5
+        if self.algorithm == "DAMH" and self.exact_step_proposal == "prior":
             if self.exact_step_probability > 0.0:
                 notes.append("exact_step_proposal='prior': the exact step proposes y ~ prior (independence sampler, "
                              "stream seed0+5) and accepts with min{1, L(y)/L(x)}; nothing adapts; draws outside the "
@@ -386,7 +364,7 @@ class Stage:
             else:
                 notes.append("exact_step_proposal is not used (exact_step_probability=0)")
         rule = self.installation
-        if isinstance(rule, RandomisedInstallation):  # 2026-10-23, paper §6.5
+        if isinstance(rule, RandomisedInstallation):
             notes.append(f"installation: before outer iteration n+1 the newest received surrogate version is installed "
                          f"with probability lambda_n = min(1, (n/{rule.n_lambda:g})^-{rule.a_lambda:g}) (coins from "
                          "stream seed0+6); adaptive sub-chain parameters change only at installs")
@@ -396,28 +374,28 @@ class Stage:
                          f"zeta_j = min(1, (j/{rule.j0})^-{rule.a_zeta:g}){box} is installed (averageable evaluators "
                          "only, i.e. the neural network; others are installed unchanged)")
             if self.proposal_needs_gradients():
-                notes.append("installation=AveragedInstallation with a Hamiltonian proposal: the paper's averaged rule "
-                             "covers sub-chains with a fixed proposal density only; RandomisedInstallation covers both")
+                notes.append("installation=AveragedInstallation with a Hamiltonian proposal: the proposal uses the "
+                             "surrogate gradients, so the sub-chain proposal changes at every install")
         spec = self.proposal
         step_field = _proposals.STEP_FIELD.get(type(spec))
         if step_field is not None and getattr(spec, step_field) is None:
             default = {"scale": "prior covariance * 2.38^2/d", "beta": "0.5", "step_size": "0.1"}[step_field]
             source = type(spec).__name__
-            if isinstance(spec, _proposals.PCN) and spec.reference_cov is not None:  # 2026-11-24
+            if isinstance(spec, _proposals.PCN) and spec.reference_cov is not None:
                 source = "generalized PCN with the same reference_cov"
             notes.append(f"{step_field}=None = carried from the last adaptive {source} stage, else {default}"
                          + ("" if self.adaptive else " (fixed for the whole stage, with a warning)"))
-        if isinstance(spec, _proposals.PCN) and spec.reference_cov is not None:  # 2026-11-24
+        if isinstance(spec, _proposals.PCN) and spec.reference_cov is not None:
             notes.append("reference_cov given: generalized pCN x' = m + (I - beta^2 Sigma)^(1/2) (x - m) + "
                          "beta Sigma^(1/2) xi (Rudolf & Sprungk 2018), Sigma in internal coordinates")
         if step_field is not None and not self.adaptive:
             notes.append("proposal not adaptive: target_rate is not used"
                          + (" (nor adapt_shape)" if isinstance(spec, _proposals.RandomWalk) and not spec.adapt_shape
                             else ""))
-        if isinstance(spec, _proposals.RandomWalk) and spec.adaptive and not spec.adapt_shape:  # 2026-11-19
+        if isinstance(spec, _proposals.RandomWalk) and spec.adaptive and not spec.adapt_shape:
             notes.append("adapt_shape=False: only the random walk's scale adapts, its covariance shape stays the "
                          "starting one")
-        if isinstance(spec, (_proposals.Block, _proposals.Mixture)):  # C2 (2026-10-12)
+        if isinstance(spec, (_proposals.Block, _proposals.Mixture)):
             kind = type(spec).__name__
             notes.append(f"{kind}({len(spec.proposals)} components, probabilities="
                          f"{'uniform' if spec.probabilities is None else list(spec.probabilities)})"
@@ -429,11 +407,11 @@ class Stage:
                     notes.append(f"component {k}: {_tempered_note(component)}")
                 if isinstance(component, _proposals.Hamiltonian) and component.likelihood_weight < 1.0:
                     notes.append(f"component {k}: {_flattened_note(component)}")
-        if isinstance(spec, _proposals.Hamiltonian) and spec.tempered_fraction > 0.0:  # C3 (2026-10-12)
+        if isinstance(spec, _proposals.Hamiltonian) and spec.tempered_fraction > 0.0:
             notes.append(_tempered_note(spec))
-        if isinstance(spec, _proposals.Hamiltonian) and spec.likelihood_weight < 1.0:  # note 32 (2026-10-13)
+        if isinstance(spec, _proposals.Hamiltonian) and spec.likelihood_weight < 1.0:
             notes.append(_flattened_note(spec))
-        if isinstance(spec, _proposals.Hamiltonian):  # C1 (2026-10-11)
+        if isinstance(spec, _proposals.Hamiltonian):
             if isinstance(spec.mass, str) and spec.mass == "covariance":
                 notes.append("mass='covariance' = inverse of the chain's pooled posterior covariance estimate "
                              "(statistics of all previous stages/runs), resolved at stage start, fixed within it; "
@@ -444,7 +422,7 @@ class Stage:
             if spec.integration_time is not None and spec.max_num_steps != 1000:
                 notes.append("max_num_steps=" + ("None (no cap)" if spec.max_num_steps is None else f"{spec.max_num_steps}")
                              + ": cap on the leapfrog steps derived from integration_time")
-            if spec.integration_time_jitter > 0.0:  # C1b
+            if spec.integration_time_jitter > 0.0:
                 notes.append(f"integration_time_jitter={spec.integration_time_jitter:g}: every trajectory uses "
                              f"T * u, u ~ Uniform({1 - spec.integration_time_jitter:g}, "
                              f"{1 + spec.integration_time_jitter:g})")
@@ -455,7 +433,7 @@ class Stage:
         if self.adaptive and not self.burn_in and not self.is_excluded:
             pin = {_proposals.RandomWalk: "RandomWalk(scale=...)", _proposals.PCN: "PCN(beta=...)",
                    _proposals.Hamiltonian: "Hamiltonian(step_size=...)"}.get(type(spec), "the step of each component")
-            hamiltonian = ("; for the Hamiltonian step tuned by dual averaging a bias has been measured"
+            hamiltonian = ("; a Hamiltonian step tuned by dual averaging can bias the samples"
                            if isinstance(spec, _proposals.Hamiltonian) else "")
             notes.append("WARNING: the proposal adapts during this stage, which counts towards the posterior: "
                          f"the chain is then not Markov{hamiltonian}. To freeze it, put a burn_in=True warm-up stage "
@@ -466,14 +444,14 @@ class Stage:
 
 
 def _tempered_note(spec) -> str:
-    """``describe()`` line of a tempered ``Hamiltonian`` spec (C3, note 30)."""
+    """``describe()`` line of a tempered ``Hamiltonian`` spec."""
     return (f"tempered_fraction={spec.tempered_fraction:g}, tempered_beta={spec.tempered_beta:g}: momentum x sqrt(alpha) "
             f"on the first n_t = floor(f L) steps, / sqrt(alpha) on the last n_t (alpha = beta^(-1/n_t)); "
             "no tempering when L < 2 (counted as tempered_skipped)")
 
 
 def _flattened_note(spec) -> str:
-    """``describe()`` line of a flattened-likelihood ``Hamiltonian`` spec (note 32 §1)."""
+    """``describe()`` line of a flattened-likelihood ``Hamiltonian`` spec."""
     return (f"likelihood_weight={spec.likelihood_weight:g}: the trajectory's kicks use "
             f"{spec.likelihood_weight:g} x grad log L (+ the full prior part); the acceptance uses the exact "
             "energy, so the posterior is unchanged")
@@ -491,9 +469,7 @@ def stage_name(stage: Stage, index: int) -> str:
 def check_stage_list(list_of_stages) -> None:
     """
     Refuse a stage list that holds something other than ``Stage`` objects, at construction
-    time and with a message that names the fix (2026-09-22). Without it, a proposal spec
-    appended in place of a stage surfaced only inside ``run()`` as
-    ``AttributeError: 'RandomWalk' object has no attribute 'algorithm'``.
+    time and with a message that names the fix.
     """
     from surrDAMH import proposals as _proposals
     if isinstance(list_of_stages, Stage):
@@ -515,11 +491,9 @@ def _needs_surrogate(stage: Stage) -> bool:
 def wasted_snapshot_notes(stages: list) -> list[str]:
     """
     One note per stage that still streams snapshots to the collector although no stage from
-    there on will ever pick up a retrained surrogate (2026-09-22, found by the GRF scheme study:
-    the frozen final DAMH stage of an RBF/KD-tree run took 2-3x longer than the retraining stage,
-    because the collector kept refitting on every 2000 new snapshots and the samplers stalled on
-    their snapshot queue). The snapshots are not useless in every case -- a later run may reuse
-    them through ``SurrogateRestart(mode="data")`` -- so this only tells the user, it changes nothing.
+    there on will ever pick up a retrained surrogate (the collector keeps refitting, which can
+    slow the samplers down). A later run may reuse the snapshots through
+    ``SurrogateRestart(mode="data")``, so this only tells the user, it changes nothing.
     """
     notes = []
     for i, stage in enumerate(stages):

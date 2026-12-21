@@ -40,7 +40,7 @@ OUTPUT_NORMALIZATIONS: tuple[str, ...] = ("identity", "likelihood", "manual")
 
 
 def _validate_input_clip(input_clip):
-    """``None`` or a positive finite number (2026-10-23, paper §6.2); returns it as float or None."""
+    """``None`` or a positive finite number; returns it as float or None."""
     if input_clip is None:
         return None
     if (isinstance(input_clip, bool) or not isinstance(input_clip, (int, float, np.floating, np.integer))
@@ -52,7 +52,7 @@ def _validate_input_clip(input_clip):
 class PyTorchMLP(nn.Module):
     def __init__(self, input_size, output_size, hidden_layers, activation, seed, input_clip=None):
         super().__init__()
-        # input_clip (2026-10-23, paper §6.2): fixed componentwise clip of the input to
+        # input_clip: fixed componentwise clip of the input to
         # [-b, b] before the first layer; None = no clipping (forward pass unchanged).
         self.input_clip = _validate_input_clip(input_clip)
         self.input_size = input_size
@@ -60,12 +60,10 @@ class PyTorchMLP(nn.Module):
         self.hidden_layers = tuple(hidden_layers)
         self.activation = activation
         # Seed only the weight initialization below, then restore torch's global RNG state
-        # (WS4, 2026-09-18): torch.manual_seed used to reseed the process-wide generator
-        # permanently, so constructing a second PyTorchMLP (or anything else drawing from
-        # torch's global RNG afterward, e.g. on a checkpoint reload) would silently continue
-        # from this seeded point rather than its own prior stream. nn.Module's default
-        # parameter init (Linear.reset_parameters) has no generator= hook, so save/restore
-        # around it is the only way to isolate it without reimplementing the init itself.
+        # (torch.manual_seed would reseed the process-wide generator permanently, and anything
+        # drawing from torch's global RNG afterward would continue from this seeded point.)
+        # nn.Module's default parameter init (Linear.reset_parameters) has no generator= hook,
+        # so save/restore around it is the only way to isolate it.
         if seed is not None:
             cpu_rng_state = torch.get_rng_state()
             cuda_rng_state = torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None
@@ -124,7 +122,7 @@ class PyTorchNNEvaluator(Evaluator):
     def __init__(self, no_parameters, no_observations, model,
                  output_mean: npt.NDArray, output_scale: npt.NDArray,
                  use_gradients: bool = True):
-        # Configuration.torch_threads (WS4/2026-09-18): torch is imported by this point (this
+        # Configuration.torch_threads: torch is imported by this point (this
         # module imports it at the top), so the count recorded by apply_torch_threads() applies.
         apply_desired_torch_threads_lazy()
         super().__init__(no_parameters, no_observations)
@@ -137,15 +135,15 @@ class PyTorchNNEvaluator(Evaluator):
         """
         Unpickle hook: an evaluator built on the collector rank is sent to samplers as a
         pickled object (``modules/communication.py``), which uses ``__new__``/``__setstate__``
-        and never calls ``__init__``. Re-applying the desired torch thread count here (WS4/
-        2026-09-18) keeps ``torch.get_num_threads()`` correct on sampler ranks too, regardless
+        and never calls ``__init__``. Re-applying the desired torch thread count here
+        keeps ``torch.get_num_threads()`` correct on sampler ranks too, regardless
         of import order.
         """
         self.__dict__.update(state)
         apply_desired_torch_threads_lazy()
 
     def clone_model_to_cpu(self, model):
-        # input_clip (2026-10-23, paper §6.2): the clone clips too; jacobian/vjp differentiate
+        # input_clip: the clone clips too; jacobian/vjp differentiate
         # through self.model(x), so the gradient is exactly 0 in a clipped coordinate (|x_k| > b).
         model_clone = model.__class__(
             model.input_size,
@@ -177,8 +175,8 @@ class PyTorchNNEvaluator(Evaluator):
                 f"Expected datapoints with shape ({self.no_parameters},), got {datapoints_array.shape}"
             )
 
-        # In the model's own precision (2026-11-27, note 46; float32 for a network built here): the
-        # weights are no longer cast to float64 and back on every call.
+        # In the model's own precision (float32 for a network built here): the weights are not
+        # cast to float64 and back on every call.
         dtype = self._gradient_dtype()
         scale_tensor = torch.tensor(self.output_scale, dtype=dtype, device="cpu")
         mean_tensor = torch.tensor(self.output_mean, dtype=dtype, device="cpu")
@@ -196,7 +194,7 @@ class PyTorchNNEvaluator(Evaluator):
 
     def _gradient_dtype(self) -> torch.dtype:
         """
-        The precision of ``jacobian``, ``vjp`` and ``vjp_from_output`` (2026-11-27, note 46): the dtype of
+        The precision of ``jacobian``, ``vjp`` and ``vjp_from_output``: the dtype of
         the network's parameters -- float32 for a network built by this library (the precision of
         ``__call__``), float64 for one converted with ``.double()``, which stays float64.
         """
@@ -219,8 +217,7 @@ class PyTorchNNEvaluator(Evaluator):
     def vjp_from_output(self, datapoint: npt.NDArray,
                         vector_function: Callable[[npt.NDArray], npt.NDArray]) -> npt.NDArray:
         """
-        ``J(x)^T @ vector_function(y(x))`` in ONE recorded forward pass and one backward pass (2026-11-27,
-        note 46), instead of the base class's ``__call__`` + ``vjp`` (two forward passes). ``y(x)`` is the
+        ``J(x)^T @ vector_function(y(x))`` in ONE recorded forward pass and one backward pass, instead of the base class's ``__call__`` + ``vjp`` (two forward passes). ``y(x)`` is the
         output of that recorded pass (the precision of ``vjp``) and is used only to form the vector; the
         chain's surrogate values still come from ``__call__`` alone (see ``Evaluator.vjp_from_output``).
         """
@@ -247,10 +244,10 @@ class PyTorchNNEvaluator(Evaluator):
     def _recorded_vjp(self, datapoint_array: npt.NDArray,
                       vector_function: Callable[[npt.NDArray], npt.NDArray]) -> tuple[npt.NDArray, npt.NDArray]:
         """
-        The body shared by ``vjp`` and ``vjp_from_output`` (2026-11-27): one recorded forward pass at the
+        The body shared by ``vjp`` and ``vjp_from_output``: one recorded forward pass at the
         checked float32 ``datapoint_array``, ``vector_function`` applied to its outputs (returns a checked
         float32 vector), one backward pass, all in the model's own precision (``_gradient_dtype``; no
-        per-call weight conversion since 2026-11-27). Returns ``(gradient, evaluation)``.
+        per-call weight conversion). Returns ``(gradient, evaluation)``.
         """
         dtype = self._gradient_dtype()
         scale_tensor = torch.tensor(self.output_scale, dtype=dtype, device="cpu")
@@ -278,10 +275,10 @@ class PyTorchNNEvaluator(Evaluator):
 
     def averageable_state(self) -> dict[str, npt.NDArray]:
         """
-        The network's floating-point ``state_dict`` entries as float64 numpy copies (S3,
-        ``Stage.polyak_averaging``). Non-floating buffers, if a model has any, are left out and
+        The network's floating-point ``state_dict`` entries as float64 numpy copies (used by
+        ``Stage.polyak_averaging``, experimental). Non-floating buffers, if a model has any, are left out and
         kept from this evaluator by ``with_averageable_state``. With an attached ``error_model``
-        (S1) its two entries (``error_model.bias`` / ``error_model.cov``) are included as well.
+        its two entries (``error_model.bias`` / ``error_model.cov``) are included as well.
         """
         state = {name: tensor.detach().cpu().numpy().astype(np.float64, copy=True)
                  for name, tensor in self.model.state_dict().items() if torch.is_floating_point(tensor)}
@@ -296,7 +293,7 @@ class PyTorchNNEvaluator(Evaluator):
         network is a deep copy of this one with the floating entries of ``state`` loaded; each
         entry is cast to the dtype the model has for it (float32 for a network built here), so
         prediction, ``jacobian`` and ``vjp`` are those of the averaged network. ``self`` is not
-        modified. Error-model entries of ``state`` (S1) become the new evaluator's
+        modified. Error-model entries of ``state`` become the new evaluator's
         ``error_model``; without them it keeps this evaluator's.
         """
         from surrDAMH.modules.error_model import ErrorModel, split_error_model_state
@@ -326,26 +323,24 @@ class PyTorchNNEvaluator(Evaluator):
         return new
 
 
-# Maintainer notes (moved out of the class docstring on 2026-09-22):
+# Maintainer notes:
 # - Training: persistent optimizer state over minibatches drawn from ALL accumulated snapshots,
 #   with a replay mechanism so old data is not forgotten as new snapshots arrive
 #   (_get_replay_indices / _iter_minibatches).
 # - Weighting: supports_sample_weights = True. weighting="multiplicity" drops zero-multiplicity
 #   snapshots (rejected proposals) on arrival and weights the remaining rows by multiplicity in
 #   _weighted_loss; the default "uniform" trains on every snapshot with weight 1, rejected
-#   proposals included (WS6 decision 3; before WS6 this updater always behaved like
-#   "multiplicity").
+#   proposals included.
 # - Output normalization: "likelihood" (default) centres the targets on the observed data and
 #   scales by the per-observation noise sd, both taken from the likelihood via
 #   Updater.set_output_normalization (called once by Problem.run_sampling / run_sampling_local); "manual"
-#   uses output_mean/output_scale; "identity" = no normalization (the pre-WS6 default).
-# - Full-batch L-BFGS preset (replaces the deleted NeuralNetworkUpdaterBasic):
+#   uses output_mean/output_scale; "identity" = no normalization.
+# - Full-batch L-BFGS preset:
 #   NeuralNetworkUpdater(..., solver="lbfgs", batch_size=None, replay_ratio=0.0,
 #   train_on_added_data=False). solver="lbfgs" also forces _infer_batch_size to use the whole
-#   available subset as one batch (library_notes/12_evaluator_contract_spec.md §3).
-# - Registered with surrogates.reuse.register_updater (surrogate_type = "NeuralNetworkUpdater";
-#   checkpoints written as "NeuralNetworkUpdaterMinibatches" still load), so checkpoints
-#   round-trip through SurrogateReused.
+#   available subset as one batch.
+# - Registered with surrogates.reuse.register_updater (surrogate_type = "NeuralNetworkUpdater"), so
+#   checkpoints round-trip through SurrogateReused.
 @register_updater
 class NeuralNetworkUpdater(Updater):
     """
@@ -368,10 +363,9 @@ class NeuralNetworkUpdater(Updater):
         activation: hidden-layer activation function.
         input_clip: ``None`` (default, no clipping) or ``b > 0``: clip every input coordinate to
             ``[-b, b]`` before the first layer (fixed map, applied in training and prediction
-            alike, so the installed network is bounded and Lipschitz in its weights uniformly in
-            ``x``; the box must enclose the region the chain visits; inputs are in the chain's
+            alike; the box must enclose the region the chain visits; inputs are in the chain's
             internal space, standard-normal units for Gaussian priors, so a value like 8 is
-            generous) (2026-10-23, paper §6.2).
+            generous).
         seed: seeds the weight initialisation and the minibatch/replay sampling; ``None`` =
             not reproducible.
 
@@ -443,7 +437,7 @@ class NeuralNetworkUpdater(Updater):
         verbose: bool = False,
     ) -> None:
         """See the class docstring for every argument (grouped: size, model, training, data, runtime)."""
-        # Configuration.torch_threads (WS4/2026-09-18): see PyTorchNNEvaluator.__init__.
+        # Configuration.torch_threads: see PyTorchNNEvaluator.__init__.
         apply_desired_torch_threads_lazy()
         super().__init__(no_parameters, no_observations, weighting=weighting)
         self.hidden_layer_sizes = tuple(hidden_layer_sizes)
@@ -506,7 +500,7 @@ class NeuralNetworkUpdater(Updater):
         self.multiplicity = torch.empty((0, 1), dtype=torch.float32, device=self.device)
         self.no_snapshots = 0
         self.last_loss = 1.0
-        # 2026-09-20: snapshots whose parameters/observations are not finite are dropped on
+        # Snapshots whose parameters/observations are not finite are dropped on
         # arrival (one warning, then counted only), and a training pass that produces
         # non-finite weights is rolled back (see add_data/train).
         self.no_nonfinite_snapshots_skipped = 0
@@ -810,13 +804,12 @@ class NeuralNetworkUpdater(Updater):
         """
         Pre-trains the network to a constant output on ``n`` synthetic ``randn`` parameters.
 
-        The synthetic rows are **not** persisted (finding 3.4, fixed in WS6): the real
+        The synthetic rows are **not** persisted: the real
         snapshot arrays are restored before returning, so ``get_training_data_arrays()``,
         ``get_initial_snapshots()`` and the checkpoint never report fabricated data.
         """
-        # WS4, 2026-09-18: draw from the updater's own seeded generator (self._rng) instead of
-        # the unseeded global numpy RNG, so these synthetic warm-up rows are reproducible run to
-        # run for a given seed, like everything else this generator drives (replay sampling above).
+        # Draw from the updater's own seeded generator (self._rng), so these synthetic warm-up
+        # rows are reproducible for a given seed, like everything else this generator drives.
         parameters = self._rng.standard_normal((n, self.no_parameters)).astype(np.float32)
         observations = np.tile(self.normalize_outputs(constant_observations), (n, 1)).astype(np.float32)
         saved = (self.par, self.obs, self.multiplicity, self.no_snapshots,
@@ -836,7 +829,7 @@ class NeuralNetworkUpdater(Updater):
 
     def _finite_rows(self, parameters: np.ndarray, normalized_observations: np.ndarray) -> np.ndarray:
         """
-        Boolean mask of the snapshot rows that are safe to train on (2026-09-20).
+        Boolean mask of the snapshot rows that are safe to train on.
 
         A single non-finite row is enough to turn every weight of the network into NaN in one
         optimizer step, after which the published evaluator predicts NaN everywhere. Both
@@ -933,11 +926,10 @@ class NeuralNetworkUpdater(Updater):
         """
         One training pass over all stored snapshots, rolled back if it breaks the network.
 
-        2026-09-20: the weights are snapshotted before training and restored if any of them
+        The weights are snapshotted before training and restored if any of them
         comes out non-finite, so that a single poisonous batch cannot kill the surrogate for
         the rest of the run -- a later ``train()`` with more (or better) data can still
-        succeed. ``last_loss`` is only updated when the pass is kept; the arithmetic of a
-        pass that stays finite is untouched.
+        succeed. ``last_loss`` is only updated when the pass is kept.
         """
         if self.no_snapshots == 0:
             return
@@ -963,8 +955,7 @@ class NeuralNetworkUpdater(Updater):
 
     def needs_retraining(self, new_snapshots: int) -> bool:
         """``True``: every ``train()`` adds ``iterations_batch`` optimizer steps, so the network keeps
-        improving on unchanged data (the GRF scheme study, note 18 §3.1: 67 -> 646 retrainings took the
-        test RMSE from 0.0039 to 0.0012). Retraining is gated only by ``min_snapshots_to_update``."""
+        improving on unchanged data. Retraining is gated only by ``min_snapshots_to_update``."""
         return self.no_snapshots > 0
 
     def get_evaluator(self):
@@ -1007,7 +998,7 @@ class NeuralNetworkUpdater(Updater):
     def load_checkpoint(self, path: str, map_location: str | None = None, load_optimizer: bool = True) -> None:
         if map_location is None:
             map_location = self.device
-        # weights_only=True (S22): the checkpoint holds only tensors, scalars, strings and
+        # weights_only=True: the checkpoint holds only tensors, scalars, strings and
         # plain containers, so nothing has to be unpickled as arbitrary Python objects.
         checkpoint = torch.load(path, map_location=map_location, weights_only=True)
         from surrDAMH.surrogates.reuse import LEGACY_SURROGATE_TYPE_NAMES
