@@ -35,3 +35,5 @@ TSX_experiments_archived/
 
 # Lean build artefacts
 lean_proofs/**/.lake/
+toy_examples/notebook_mpi_run.py
+toy_examples/notebook_mpi_run.log

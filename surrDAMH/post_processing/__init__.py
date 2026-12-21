@@ -26,9 +26,14 @@ ordinary inheritance. This package is the facade: every name that was importable
 
 # Report generation must work without a display; set before pyplot is imported anywhere
 # in the package (this module runs first for every ``surrDAMH.post_processing`` import).
+# The backend is left alone when the user already plots: pyplot imported before surrDAMH (their
+# choice of backend) or a Jupyter/IPython kernel (figures shown inline in the notebook).
+import sys
+
 import matplotlib
 
-matplotlib.use("Agg")
+if "matplotlib.pyplot" not in sys.modules and "ipykernel" not in sys.modules:
+    matplotlib.use("Agg")
 
 from surrDAMH.modules.manifest import RunFormatError  # noqa: E402
 from surrDAMH.modules.run_data import (RunData, raw_data_columns,  # noqa: E402

@@ -2251,3 +2251,77 @@ complete; robust pre-rejects ~70 %, fast ~20 %; posterior means differ at the Mo
     (`hamiltonian_neural_network_example.py`, `neural_network_surrogate.py`, `sampling_diffusion_grf.py`) use
     `device="auto"` -> on a GPU machine their outputs change (NN trained on the GPU). Tests
     `tests/unit/test_nn_device.py` (17). Default suite 1079 passed after items 38-40.
+
+41. **`.devcontainer` cleanup, README Installation, demo report (2026-12-17, author request; uncommitted).**
+    `Dockerfile`: `ARG TORCH=gpu` (default: PyPI torch with CUDA) | `cpu` (download.pytorch.org/whl/cpu), invalid
+    value fails the build; one `pip install` (emcee scikit-learn pandas ipykernel nbconvert); h5py dropped;
+    nothing pinned (dolfinx `stable`, latest torch; tested versions listed in README). `devcontainer.json`:
+    name SurrDAMH, `"hostRequirements": {"gpu": "optional"}`, `postCreateCommand: pip install -e .`, extensions
+    Python/Pylance/Jupyter only. New `.devcontainer/cpu/devcontainer.json` (TORCH=cpu, no GPU). **Not built here
+    (no Docker runtime): the author must build both configurations, ideally also on a machine without a GPU;
+    `hostRequirements.gpu: "optional"` behaviour unverified.** README Installation rewritten (Docker / without
+    Docker / quick try without MPI and PyTorch, sizes, tested versions, `device="auto"|"gpu"`).
+    `one_process_only.py` writes the HTML report (works without torch and MPI). Tests: `tests/unit/test_install_files.py`
+    (setup.py vs requirements-minimal.txt vs Dockerfile vs both devcontainer configs), report asserted in the demo
+    smoke tests.
+
+42. **Notebooks + torch_threads tests (2026-12-17, uncommitted).** `toy_examples/notebook_without_mpi.ipynb`
+    (run_sampling_local in the kernel, polynomial DAMH, plots, report; works with the minimal install) and
+    `toy_examples/notebook_with_mpi.ipynb` (`%%writefile` script, `!mpiexec -n 3 {sys.executable} -m mpi4py ...`,
+    load + plots + report); saved without outputs; generated `notebook_mpi_run.{py,log}` git-ignored; test
+    `tests/mpi/test_mpi_notebooks.py` (nbconvert, marker mpi). **Finding (not a bug):** the toy posterior of
+    `Solver_illustrative_local` with observation 5 is bimodal (grid: mean (0.185, -0.693), sd (1.475, 1.064),
+    P(par0 > 0) = 0.63); short chains stay in one mode (MH 60k: 0.90; MPI notebook chains 0.91 / 0.00), so
+    example means depend on the starting points; a note was added to both notebooks. The library prints a
+    progress line per iteration (algorithms.py `print(..., end="\r")`, no switch). Correction 2026-12-18: on
+    screen Jupyter overwrites it (one updating line, 39 lines in total in the local notebook), but the stored
+    cell output holds all 1948 progress lines (115 kB; executed notebook 322 kB vs 7 kB), so a notebook saved
+    with outputs is large; the MPI notebook shows only a filtered log.
+    torch_threads: 3 new subprocess unit tests (late import via `__init__`, unpickle via `__setstate__`, no
+    network -> no torch import, thread env untouched, manifest null) and `tests/mpi/test_mpi_torch_threads.py`
+    (mpiexec -n 3, default/2 x updater on all ranks / collector only, OMP_NUM_THREADS=4 at launch so the count is
+    meaningful; None runs). Mutation check: each mechanism removal fails at least one new test.
+(g) 2026-12-18, notebooks: **`import surrDAMH` switches matplotlib to Agg** (`post_processing/__init__.py:31`
+    `matplotlib.use("Agg")`, run at `import surrDAMH` because `__init__` imports `post_processing`), also when pyplot
+    is already imported with Jupyter's inline backend. Result: in a notebook `plt.show()` shows nothing (only the
+    warning "FigureCanvasAgg is non-interactive"); the notebooks' own plot cell never displayed, and the nbconvert
+    test did not notice (it checked only for errors). Same for a desktop script that expects `plt.show()` windows.
+    Workaround applied in both notebooks: `%matplotlib inline` right after `import surrDAMH`; `write_report()` then
+    adds no stray figures to the notebook (checked). Library fix NOT applied (author decision): e.g. select Agg only
+    when no backend was chosen and not in a Jupyter kernel, or only inside the report code. Notebooks: the
+    progress note in the local notebook replaced (one updating line); new cells with library plots
+    (`plot_chains`, `plot_hist_grid`, `plot_autocorr`, `plot_acceptance_rates`, + `plot_surrogate_quality` in the
+    MPI notebook). `tests/mpi/test_mpi_notebooks.py` now also asserts the number of displayed images (4 / 5; own plot cells removed, summary + HTML cell moved before the plots) and
+    no "non-interactive" warning (fails without the workaround: 0 images). Seen while checking: the prior overlay
+    of `plot_hist_grid(prior=...)` is silently skipped for a prior without `list_of_components` (e.g.
+    `Normal(...)`, `problem.prior` = `StandardizedNormal`); `plot_acceptance_rates()` labels are clipped without
+    `fig.tight_layout()`.
+(h) 2026-12-21, author decision "fix": the Agg switch of (g) is fixed in the library
+    (`post_processing/__init__.py`: Agg only when `matplotlib.pyplot` is not imported yet and `ipykernel` is
+    not loaded); the `%matplotlib inline` workaround is removed from both notebooks again. Also fixed: prior
+    curve for a `Normal` prior (`SamplesPlots._prior_marginal`; **visible change:** the HTML report of a run
+    with a `Normal` prior now shows the prior curve on the 1-D histograms) and `fig.tight_layout()` in
+    `plot_acceptance_rates()`. Tests `tests/unit/test_plots_backend_and_prior.py` (9; each of the three fixes
+    reverted fails its tests). Not done by decision: a switch for the progress line.
+    Edge left as is: a script that imports pyplot BEFORE surrDAMH on a machine with a display keeps its
+    interactive backend during `write_report()` (figures are created and closed, never shown).
+
+43. **Release scope decisions (2026-12-21, author).** (a) **Auto stays in the release as experimental**: code
+    and tests kept; on the release branch shorten the Auto sections of `docs/running.md`,
+    `docs/configuration.md`, `docs/outputs.md` to a short "experimental, numbers not validated" note, say the
+    same in the docstrings of `run_sampling_auto`/`run_sampling_local_auto`, leave out
+    `toy_examples/auto_mode_example.py` (replaces "remove Auto" of item 37). (b) Not in the release and not
+    versioned: `toy_examples/hmc_illustration_2d.{py,ipynb}`, `hmc_surrogate_error_model_2d.ipynb`,
+    `damh_surrogate_from_data_2d.ipynb` (own implementations, no library use), the scratch files
+    `template_experiment_intuitive*.py`, `template_experiment_manual_test.py`, `tmp_solver.py`,
+    `solver_log_rank*.csv`, and in the root `CLAUDE.md`, `.claude/`, the `.docx` files,
+    `surrdamh_leapfrog_prompt_2026-11-27.md`, `Presentation/`, `Prezentace_rok2026/`, `lean_proofs/`,
+    `pdf_reports/`. (c) CHANGELOG entries added for 9f6cd29, 682f70f and this batch. (d) Example coverage
+    check (main direction = Hamiltonian proposal on the network surrogate), proposed, **nothing done yet**:
+    no higher-dimensional Hamiltonian + network example without FEniCSx; `evaluator_transfer="file"`,
+    `mass="covariance"`, `integration_time_jitter`, `max_num_steps`, `Block`, `PCN(reference_cov=)`,
+    `RandomWalk(adapt_shape=False)`, RBF/kd-tree (only in commented lines) and non-normal priors appear in no
+    README example; outdated: `neural_network_surrogate.py` (old style, no `write_report`), `docs/README.md`
+    example list (differs from README, names TSX files), internal import paths in
+    `sampling_diffusion_grf.py`, `mpirun` in `own_solver.py`, TSX files not runnable (no mesh),
+    `sampling_diffusion_grf_simplified.py` unfinished.

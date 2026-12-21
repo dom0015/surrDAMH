@@ -7,6 +7,7 @@ python3 one_process_only.py
 
 One chain in one Python process, without MPI (no mpiexec, no MPI library needed):
 an MH warm-up trains a polynomial surrogate in process, then DAMH uses and updates it.
+Ends with an HTML report of the results.
 """
 
 from solver_examples.solver_examples import Solver_illustrative_local
@@ -37,3 +38,4 @@ list_of_stages = [
 
 problem = surrDAMH.Problem(prior, likelihood, solver=solver_instance)
 run = problem.run_sampling_local(conf, list_of_stages, surrogate_updater=updater)
+run.write_report(observations=[5.0])  # -> out_one_process_only/post_processing_output/report_extended.html

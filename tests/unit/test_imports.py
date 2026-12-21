@@ -131,6 +131,7 @@ def test_one_process_only_example_runs_without_torch_and_mpi4py(tmp_path):
     assert "Stage alg0001_DAMH-SMU finished" in result.stdout
     samples = tmp_path / "out_one_process_only" / "sampling_output" / "samples"
     assert (samples / "alg0001_DAMH-SMU" / "rank0000.csv").is_file()
+    assert (tmp_path / "out_one_process_only" / "post_processing_output" / "report_extended.html").is_file()
 
 
 @pytest.mark.unit

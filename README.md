@@ -11,35 +11,66 @@ Hamiltonian (plus block and mixture combinations).
 
 ## Installation
 
-The recommended way is the Docker environment in `.devcontainer/` (based on the dolfinx
-image). It provides MPI, mpi4py, the Python dependencies and FEniCSx, which only the GRF
-example needs.
+Choose one of the three ways. Tested with Python 3.12.3, PyTorch 2.11.0 (CUDA 13.0),
+mpi4py 4.1.1, MPICH 4.3.1, FEniCSx/dolfinx 0.10.0, NumPy 2.2.6, SciPy 1.16.3, scikit-learn 1.8.0.
 
-- Open the repository in VS Code with the Dev Containers extension and choose
-  "Reopen in Container", or
-- build and start it yourself from the repository root:
-  `docker build -t surrdamh .devcontainer && docker run -it -v "$PWD":/work -w /work surrdamh`.
+Installations 1 and 2 (default) can train the neural-network surrogate on a GPU. To use it,
+pass `device="auto"` (GPU if available, otherwise CPU) or `device="gpu"` to
+`NeuralNetworkUpdater`; the examples use `"auto"`. Without `device`, the network is trained
+on the CPU. Sampling itself always runs on the CPU.
 
-Then, inside the container: `pip install -e .`
+### 1. Docker (recommended)
 
-Alternative (an MPI implementation must already be installed; the library itself does not
-need FEniCSx):
-`pip install "git+https://github.com/dom0015/surrDAMH.git@v2.0.0"`
+The Docker environment in `.devcontainer/` provides MPI, mpi4py, PyTorch, FEniCSx (needed
+only by the GRF example) and Jupyter (base image about 1 GB to download). In VS Code
+(Dev Containers extension): "Reopen in Container" and choose
 
-GPU training of the neural-network surrogate: pass `device="cuda"` to `NeuralNetworkUpdater`;
-in Docker, also uncomment the `runArgs` line in `.devcontainer/devcontainer.json` (needs the
-NVIDIA driver and the NVIDIA Container Toolkit). Sampling itself runs on the CPU.
+- `.devcontainer/devcontainer.json` (default): PyTorch with GPU support (about 4.5 GB).
+  Runs on any machine; on a machine with an NVIDIA GPU, the NVIDIA driver and the NVIDIA
+  Container Toolkit it can also train the network on the GPU.
+- `.devcontainer/cpu/devcontainer.json`: a smaller image with PyTorch for the CPU only
+  (about 0.7 GB); the network is always trained on the CPU.
 
-### Quick try without Docker and MPI (one chain)
+VS Code installs SurrDAMH in the container (`pip install -e .`) when it creates it.
+Not sure whether the machine has an NVIDIA GPU? Run `nvidia-smi` on it: it lists the GPU if
+there is one with its driver installed.
+
+Without VS Code, from the repository root:
+
+```bash
+docker build -t surrdamh .devcontainer                          # default (GPU support)
+docker build --build-arg TORCH=cpu -t surrdamh .devcontainer    # or: CPU only, smaller
+docker run -it -v "$PWD":/work -w /work surrdamh                # add --gpus all to use a GPU
+pip install -e .                                                # inside the container
+```
+
+### 2. Without Docker
+
+An MPI implementation must already be installed.
 
 ```bash
 git clone https://github.com/dom0015/surrDAMH.git && cd surrDAMH
-pip install .
+pip install -e .
+```
+
+This installs PyTorch with GPU support (on Linux, about 4.5 GB; runs on any machine). If the
+machine has no NVIDIA GPU (`nvidia-smi` is not found or lists none), or you do not need GPU
+training, first install the smaller CPU-only PyTorch (about 0.7 GB):
+`pip install torch --index-url https://download.pytorch.org/whl/cpu`, then `pip install -e .`.
+For a specific CUDA version see https://pytorch.org/get-started/locally/.
+
+### 3. Quick try without Docker, MPI and PyTorch (one chain, polynomial surrogate)
+
+```bash
+git clone https://github.com/dom0015/surrDAMH.git && cd surrDAMH
+pip install -r requirements-minimal.txt      # about 0.4 GB
+pip install --no-deps -e .
 cd toy_examples && python3 one_process_only.py
 ```
 
-This runs one chain in one process (no MPI library needed). Several chains, the shared
-surrogate and the solvers pool need MPI (use the Docker environment above).
+One chain in one process with a polynomial surrogate; no MPI library, no PyTorch and no GPU
+are needed. Several chains, the shared surrogate, the solvers pool and the neural-network
+surrogate need way 1 or 2.
 
 ## Minimal usage
 
@@ -76,7 +107,9 @@ Run them from `toy_examples/`; the launch command is in each file's header.
 - `neural_network_surrogate.py`: neural-network surrogate instead of the polynomial one.
 - `hamiltonian_neural_network_example.py`: Hamiltonian proposal on a neural-network surrogate, with an HTML report.
 - `sampling_diffusion_grf.py`: advanced workflow (pCN warm-up, Hamiltonian DAMH, held-out test data) on a diffusion problem with a Gaussian random field; needs MPI and FEniCSx (Docker).
-- `one_process_only.py`: one chain in one process without MPI (MH, then DAMH with a polynomial surrogate); run with `python3 one_process_only.py`.
+- `one_process_only.py`: one chain in one process without MPI and PyTorch (MH, then DAMH with a polynomial surrogate), with an HTML report; run with `python3 one_process_only.py`.
+- `notebook_without_mpi.ipynb`: Jupyter notebook with one chain in the notebook kernel, no MPI and no PyTorch (MH, then DAMH with a polynomial surrogate), results and HTML report.
+- `notebook_with_mpi.ipynb`: Jupyter notebook that writes an MPI sampling script (neural-network surrogate, Hamiltonian proposals), launches it with `mpiexec` and loads the results.
 - `continue_sampling_example.py`: continuing a finished run with new stages.
 - `post_processing_with_html_report.py`: single-process sampling followed by plots and an HTML report.
 

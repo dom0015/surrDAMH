@@ -21,7 +21,7 @@ For the refactor's rationale, findings and open decisions see `library_notes/REA
 
 ## Quick start
 
-Install (`pip install -e .` or `./rebuild_surrDAMH.sh`), then from `toy_examples/`:
+Install (see "Installation" in the main [README](../README.md)), then from `toy_examples/`:
 
 ```bash
 mpiexec -n 4 python3 -m mpi4py minimal_example.py       # plain MH, no surrogate

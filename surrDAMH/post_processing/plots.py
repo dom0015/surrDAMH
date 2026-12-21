@@ -29,6 +29,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import norm
 
+from surrDAMH.distributions.normal import Normal
 from surrDAMH.post_processing.statistics import (Autocorrelation,
                                                  SamplesStatistics,
                                                  _raw_data_observation_columns,
@@ -37,6 +38,30 @@ from surrDAMH.post_processing.statistics import (Autocorrelation,
 
 class SamplesPlots(SamplesStatistics):
     """Plotting layer of :class:`surrDAMH.post_processing.Samples` (see module docstring)."""
+
+    @staticmethod
+    def _prior_marginal(prior, param_no: int):
+        """The marginal prior of parameter ``param_no`` for the overlay (an object with a vectorised
+        ``.pdf``), in the physical space of the saved samples; None if there is none to draw.
+
+        ``PriorIndependentComponents``: its component. ``Normal`` (also dimension-free) and the
+        ``StandardizedNormal`` that ``Problem`` builds from it: ``N(mean_i, sd_i)`` of the physical
+        Gaussian. Other priors (e.g. a Gaussian mixture) get no overlay.
+        """
+        if prior is None:
+            return None
+        if hasattr(prior, "list_of_components"):
+            components = prior.list_of_components
+            return components[param_no] if param_no < len(components) else None
+        normal = getattr(prior, "physical", prior)  # StandardizedNormal -> the physical Normal
+        if isinstance(normal, Normal):
+            k = 0 if getattr(normal, "dimension_free", False) else param_no
+            if k >= normal.n:
+                return None
+            cov = np.asarray(normal.get_covariance(), dtype=float)
+            sd = np.sqrt(cov[k, k]) if cov.ndim == 2 else cov[k]
+            return norm(loc=normal.mean[k], scale=sd)
+        return None
 
     @staticmethod
     def _placeholder_figure(message: str):
@@ -228,10 +253,7 @@ class SamplesPlots(SamplesStatistics):
                     axis = axes[idi, idj]
                     if idi == idj:
                         # Get the prior component for this parameter (if prior provided)
-                        pc = None
-                        if prior is not None and hasattr(prior, 'list_of_components'):
-                            if i < len(prior.list_of_components):
-                                pc = prior.list_of_components[i]
+                        pc = self._prior_marginal(prior, i)
                         self._plot_hist_1d(
                             axis=axis,
                             param_no=i,
@@ -297,10 +319,7 @@ class SamplesPlots(SamplesStatistics):
 
             for idi, i in enumerate(parameters_to_disp):
                 axis = axes[idi]
-                pc = None
-                if prior is not None and hasattr(prior, 'list_of_components'):
-                    if i < len(prior.list_of_components):
-                        pc = prior.list_of_components[i]
+                pc = self._prior_marginal(prior, i)
                 self._plot_hist_1d(
                     axis=axis,
                     param_no=i,
@@ -682,6 +701,7 @@ class SamplesPlots(SamplesStatistics):
             ax.set_ylim(0, 100)
             ax.legend()
             ax.grid(True, alpha=0.3, axis='y')
+            fig.tight_layout()  # keeps the rotated stage names inside the figure
         except BaseException:
             plt.close(fig)  # P8: a failed plot must not leak its figure
             raise

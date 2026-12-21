@@ -944,6 +944,25 @@ earlier per-workstream layout; no entry's substance changed, only its grouping.
   covariance; machine under load 9–12, indicative, medians of 98 timings): gradient path 299 -> 117 µs, `logpdf`
   31 -> 5.9 µs, `grad_logpdf` 30 -> 5.6 µs, surrogate value unchanged (30 µs); note 46 §3.
 
+- **`import surrDAMH` no longer always selects the matplotlib Agg backend** (2026-12-21, author request).
+  `surrDAMH/post_processing/__init__.py` used to call `matplotlib.use("Agg")` on every import, also over a
+  backend the user had chosen: in a Jupyter notebook `plt.show()` then showed nothing. Now Agg is selected only
+  when `matplotlib.pyplot` has not been imported yet and the process is not a Jupyter/IPython kernel
+  (`ipykernel` not loaded); a plain script or an MPI rank behaves as before (also over `MPLBACKEND`). Samples
+  and reports are not affected. Tests `tests/unit/test_plots_backend_and_prior.py`, notebooks
+  `tests/mpi/test_mpi_notebooks.py`. Review item 42(g)–(h).
+- **Prior curve in the histograms for a `Normal` prior** (2026-12-21). `plot_hist_grid(prior=...)` and
+  `plot_hist_marginals(prior=...)` drew the marginal prior only for `PriorIndependentComponents`; a `Normal`
+  (also with `cov`, also dimension-free) or the `StandardizedNormal` that `Problem` builds from it was skipped
+  without a message. They now draw `N(mean_i, sd_i)` of the physical Gaussian. **Visible change:** the HTML
+  report of a run with a `Normal` prior now shows the red prior curve on the 1-D histograms. Other priors
+  (e.g. `GaussianMixture`) still get no curve.
+- **`torch_threads` no longer sets `OMP_NUM_THREADS`/`MKL_NUM_THREADS`** (2026-12-17, with the lazy torch
+  import below). The value is applied with `torch.set_num_threads` when torch is loaded: at once if it
+  already is, otherwise when the first network updater or evaluator is created or unpickled. A run that never
+  imports torch records `environment.torch_num_threads: null` in `run_manifest.json` (before: the number).
+  Tests `tests/unit/test_torch_threads.py`, `tests/mpi/test_mpi_torch_threads.py`. Review item 39.
+
 ### Bug fixes
 
 - **A matrix-covariance Gaussian draw ran an SVD at every proposal (2026-11-24; found by the study of
@@ -1224,6 +1243,13 @@ earlier per-workstream layout; no entry's substance changed, only its grouping.
   `sys.path`. No MPI message change; the solver receives the same constructor arguments.
   Regression tests `tests/mpi/test_mpi_child_import_path.py`,
   `tests/unit/test_child_payload.py`.
+
+- **Local run: non-finite snapshot rows are dropped before the surrogate update** (2026-12-15). The
+  collector already filtered them; `run_sampling_local` did not, so a local DAMH run with an RBF surrogate
+  could loop on NaN rows. The helper moved to `surrDAMH/modules/tools.py` and is shared by both. Test in
+  `tests/test_runner_local.py`.
+- **`plot_acceptance_rates()` clipped the rotated stage names** (2026-12-21): the figure now calls
+  `tight_layout()`. Test `tests/unit/test_plots_backend_and_prior.py`.
 
 ### Additions
 
@@ -2075,6 +2101,38 @@ earlier per-workstream layout; no entry's substance changed, only its grouping.
   (hex); the stored `.npz` keys/values are unchanged.
   Review items: `library_notes/10_manual_review_notes.md` item 31.
 
+- **Run without MPI** (2026-12-17, author request). mpi4py is imported in one guarded place
+  (`surrDAMH/modules/mpi_import.py`): without mpi4py or without an MPI library, `import surrDAMH` and
+  `Problem.run_sampling_local` (one chain in one process) work; `run_sampling`, `run_sampling_auto` and
+  `continue_sampling` raise a `RuntimeError` that names `run_sampling_local`. The MPI path is unchanged
+  (outputs of the deterministic configurations byte-identical to 9f6cd29). Tests `tests/unit/test_no_mpi.py`.
+  Review item 38.
+- **Run without PyTorch** (2026-12-17). torch is imported only when a network is used:
+  `surrDAMH.surrogates.NeuralNetworkUpdater` is loaded on first access, the other surrogates and the whole
+  sampling path do not need it; a missing torch gives an `ImportError` that names the feature.
+  `requirements-minimal.txt` lists the dependencies without torch and mpi4py
+  (`pip install -r requirements-minimal.txt && pip install --no-deps -e .`); the default install
+  (`pip install -e .`) still installs both. Tests `tests/unit/test_imports.py`,
+  `tests/unit/test_install_files.py`. Review item 39.
+- **`NeuralNetworkUpdater(device=...)` accepts `"auto"` and `"gpu"`** (2026-12-17, author decision). `"auto"`
+  = GPU if available, else CPU; `"gpu"` = `"cuda"`; `"cuda:N"` as before; the default stays `"cpu"`. A
+  requested GPU that is absent raises `RuntimeError`, an unknown value `ValueError`; the checkpoint records the
+  requested value. The network examples use `"auto"`. Tests `tests/unit/test_nn_device.py`. Review item 40.
+- **Examples** (2026-12-15 to 2026-12-21): `toy_examples/one_process_only.py` is now a run without MPI and
+  PyTorch (`run_sampling_local`, MH then DAMH with a polynomial surrogate, HTML report);
+  `toy_examples/sampling_diffusion_grf.py` uses a pCN warm-up, a tuned Hamiltonian DAMH stage (both burn-in)
+  and a Hamiltonian DAMH stage with the step fixed (counted); new Jupyter notebooks
+  `toy_examples/notebook_without_mpi.ipynb` (one chain in the kernel) and `toy_examples/notebook_with_mpi.ipynb`
+  (writes a script, launches `mpiexec`, loads the run), both executed by `tests/mpi/test_mpi_notebooks.py`.
+  Review items 41–42.
+- **Docker environment** (2026-12-17): `.devcontainer/Dockerfile` has `ARG TORCH=gpu|cpu` (default `gpu`);
+  the default `devcontainer.json` uses a GPU when the host has one (`hostRequirements.gpu: "optional"`) and
+  installs the library (`pip install -e .`); `.devcontainer/cpu/devcontainer.json` builds the smaller CPU-only
+  image. **Not built or run by the tests** (no Docker in the development container); only the consistency of
+  the files is tested (`tests/unit/test_install_files.py`). Review item 41.
+- **Version 2.0.0, licence GPL-3.0-or-later** (2026-12-15, author decision): `LICENSE`, `setup.py`
+  (`__version__ = "2.0.0"`, SPDX licence). Review item 37.
+
 ### Removed
 
 - **Console output (2026-10-09, author request):** the chain start-up line no longer prints the initial sample (only with `Configuration(debug=True)`); it reads `Sampler at rank N started with an LHS/a prior/a user-specified/a continued (from <dir>) initial sample`. The `Saving last sample ...` and `Saving carry-over ...` lines are printed only in debug mode. `Samples.get_summary()` prints every column of the summary table (`to_string()`, 4 significant digits) instead of pandas' elided view.
@@ -2140,3 +2198,7 @@ earlier per-workstream layout; no entry's substance changed, only its grouping.
   performance) -- same names, types and defaults, so only the line order of `Configuration.describe()`
   and the key order of the configuration block in `run_manifest.json` change. The maintainer-level
   content of the old docstring lives on as a comment block above the dataclass.
+- **`README.md` rewritten for v2.0.0** (2026-12-15 to 2026-12-17): the name SurrDAMH in prose (`surrDAMH`
+  stays in code and paths), installation in three ways (Docker with or without GPU support, without Docker,
+  quick try without MPI and PyTorch) with the tested versions, the list of examples, and the citation of the
+  method paper (arXiv:2606.14743) and of the software.
