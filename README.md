@@ -22,8 +22,10 @@ on the CPU. Sampling itself always runs on the CPU.
 ### 1. Docker (recommended)
 
 The Docker environment in `.devcontainer/` provides MPI, mpi4py, PyTorch, FEniCSx (needed
-only by the GRF example) and Jupyter (base image about 1 GB to download). In VS Code
-(Dev Containers extension): "Reopen in Container" and choose
+only by the GRF example) and Jupyter (base image about 1 GB to download). Clone the repository
+(`git clone https://github.com/dom0015/surrDAMH.git`), open its folder in VS Code (with the
+Dev Containers extension and Docker running), run the command "Dev Containers: Reopen in
+Container" and choose
 
 - `.devcontainer/devcontainer.json` (default): PyTorch with GPU support (about 4.5 GB).
   Runs on any machine; on a machine with an NVIDIA GPU, the NVIDIA driver and the NVIDIA
@@ -99,7 +101,10 @@ cd toy_examples && mpiexec -n 2 python3 -m mpi4py minimal_example.py
 
 ## Examples (`toy_examples/`)
 
-Run them from `toy_examples/`; the launch command is in each file's header.
+Run them from `toy_examples/`; the launch command is in each file's header. Most examples end with
+an HTML report, `<output directory>/post_processing_output/report_extended.html`; open it in a web
+browser. For a notebook, open it in VS Code (or Jupyter) and select the Python of the environment
+where SurrDAMH is installed as its kernel.
 
 - `minimal_example.py`: smallest run, plain MH, no surrogate.
 - `template_experiment.py`: template to copy for a new experiment: collector and solvers pool, MH followed by DAMH stages with a polynomial surrogate; the alternatives (priors, surrogates, proposals) are in its comments.
