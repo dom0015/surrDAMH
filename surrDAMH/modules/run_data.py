@@ -212,6 +212,80 @@ def _stage_names_in_index_order(sampling_dir: str) -> list[str]:
     return [indexed[index] for index in sorted(indexed)]
 
 
+#: directories under ``sampling_output/`` that hold one sub-directory per stage
+PER_STAGE_DIRECTORIES = STAGE_DATA_NAMES + ("installations", "versions")
+
+
+def _stage_writes(data_name: str, stage: Any, save_snapshots_to_file: bool) -> bool:
+    """Whether a run writes ``<data_name>/<stage>/rank%04d.*`` for this stage."""
+    if data_name == "last_sample":
+        return True
+    if data_name == "raw_data":
+        return bool(save_snapshots_to_file)
+    if not stage.save_to_file:
+        return False
+    if data_name == "subchain_stats":
+        return stage.algorithm == "DAMH"
+    if data_name == "adaptive_stats":
+        return bool(stage.adaptive)
+    if data_name in ("installations", "versions"):
+        return stage.installation is not None
+    return True  # samples, notes
+
+
+def leftover_outputs(output_dir: str, stages: list, stage_names: list[str], sampler_ranks,
+                     save_snapshots_to_file: bool) -> list[str]:
+    """
+    Per-stage files of an EARLIER run in ``<output_dir>/sampling_output`` that a run with these
+    stages and chains would NOT overwrite: outputs of a stage with another name, of a chain
+    (rank) this run does not have, or of a kind this run does not write for that stage. The
+    readers take every file they find, so such files would be mixed into the results.
+
+    Returns the paths relative to ``sampling_output``, sorted; empty for a fresh directory and
+    for a repeated run with the same stages and chains.
+    """
+    sampling_dir = sampling_output_dir(output_dir)
+    by_name = dict(zip(stage_names, stages))
+    ranks = {int(rank) for rank in sampler_ranks}
+    leftovers: list[str] = []
+    for data_name in PER_STAGE_DIRECTORIES:
+        dirname = os.path.join(sampling_dir, data_name)
+        if not os.path.isdir(dirname):
+            continue
+        for stage_dir in sorted(os.listdir(dirname)):
+            path = os.path.join(dirname, stage_dir)
+            if not os.path.isdir(path):
+                continue
+            stage = by_name.get(stage_dir)
+            if stage is None or not _stage_writes(data_name, stage, save_snapshots_to_file):
+                leftovers.append(f"{data_name}/{stage_dir}/")
+                continue
+            for filename in sorted(os.listdir(path)):
+                match = _RANK_FILE_PATTERN.match(filename)
+                if match is not None and int(match.group(1)) not in ranks:
+                    leftovers.append(f"{data_name}/{stage_dir}/{filename}")
+    carry_over_dir = os.path.join(sampling_dir, "carry_over")
+    if os.path.isdir(carry_over_dir):
+        for filename in sorted(os.listdir(carry_over_dir)):
+            if filename.endswith(".npz") and filename[:-4] not in by_name:
+                leftovers.append(f"carry_over/{filename}")
+    return leftovers
+
+
+def check_no_leftover_outputs(output_dir: str, stages: list, stage_names: list[str], sampler_ranks,
+                              save_snapshots_to_file: bool) -> None:
+    """Raise ``FileExistsError`` if ``output_dir`` holds results this run would not overwrite
+    (see :func:`leftover_outputs`); called by both runners before anything is written."""
+    leftovers = leftover_outputs(output_dir, stages, stage_names, sampler_ranks, save_snapshots_to_file)
+    if not leftovers:
+        return
+    shown = ", ".join(leftovers[:8]) + (f", ... ({len(leftovers)} in total)" if len(leftovers) > 8 else "")
+    raise FileExistsError(
+        f"output_dir {output_dir!r} holds results of an earlier run that this run would not overwrite "
+        f"(under sampling_output/: {shown}). They would be mixed into the report and the posterior. "
+        "Delete the directory (or these files), or choose another output_dir.")
+
+
 def _read_last_sample(dirname: str) -> np.ndarray:
     rows = []
     for path in _rank_files(dirname, suffix=".npz"):

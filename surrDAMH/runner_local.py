@@ -55,6 +55,7 @@ from surrDAMH.modules.seeds import (EXACT_PROPOSAL_SEED_OFFSET, EXACT_STEP_SEED_
                                     stage_seed0)
 from surrDAMH.modules.torch_threads import apply_torch_threads
 from surrDAMH.solvers import Solver
+from surrDAMH.modules.run_data import check_no_leftover_outputs
 from surrDAMH.stages import Stage, stage_name, check_stage_list
 from surrDAMH.surrogates.parent import (Evaluator, Updater,
                                         apply_output_normalization_from_likelihood)
@@ -178,6 +179,13 @@ def run_local(conf: Configuration, prior: Distribution, likelihood: Distribution
     # and before the run manifest is built at the end of this function (so
     # manifest["environment"]["torch_num_threads"] records the effective value).
     apply_torch_threads(conf)
+
+    # before anything is written: files of an earlier run that this run would not overwrite
+    # must not stay in the output directory (the readers take what they find)
+    check_no_leftover_outputs(
+        conf.output_dir, stages,
+        [stage_name(stage, int(getattr(conf, "stage_index_offset", 0) or 0) + i) for i, stage in enumerate(stages)],
+        sampler_ranks=[0], save_snapshots_to_file=conf.save_snapshots_to_file)
 
     # effective settings, as Problem.run_sampling() prints them on rank 0: everything with
     # Configuration(debug=True); the resolved stage list of an automatic run always

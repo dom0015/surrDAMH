@@ -968,6 +968,14 @@ earlier per-workstream layout; no entry's substance changed, only its grouping.
   run (about 30 lines), while an MPI run printed it only in debug mode. The stage list of an automatic run is
   still printed. Output only; the samples are unchanged. Test in `tests/unit/test_problem.py`. Review item 50.
 
+- **A run refuses an `output_dir` with leftovers of an earlier run** (2026-12-22, author's choice).
+  `run_sampling` and `run_sampling_local` raise `FileExistsError` at start-up, before anything is written, when
+  the directory holds per-stage results that the run would not overwrite (a stage with another name, more
+  chains, raw data that this run does not save); the message lists them. Before, the readers took every file
+  they found: an earlier run with more stages or chains was mixed into the report and the posterior silently,
+  and a renamed stage stopped the report at the end. A repeated run with the same stages and chains overwrites
+  as before; nothing is deleted. Tests `tests/unit/test_leftover_outputs.py`. Review item 52.
+
 ### Bug fixes
 
 - **A matrix-covariance Gaussian draw ran an SVD at every proposal (2026-11-24; found by the study of

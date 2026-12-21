@@ -4,6 +4,11 @@ A run writes everything under `Configuration.output_dir`: the sampler output in
 `sampling_output/`, the report in `post_processing_output/`. Every CSV file has a header row,
 and rows are written as they are produced, so a running or killed run can be inspected.
 
+A run into a directory that already holds a run overwrites its files. If the directory holds
+per-stage files that the new run would not overwrite (a stage with another name, more chains,
+raw data that the new run does not save), the run stops at start-up with a `FileExistsError`
+that lists them and writes nothing: delete the directory or use another `output_dir`.
+
 ## Layout
 
 ```

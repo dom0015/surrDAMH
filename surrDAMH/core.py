@@ -28,6 +28,7 @@ from surrDAMH.modules.tools import ensure_dir
 from surrDAMH.modules.torch_threads import apply_torch_threads
 from surrDAMH.solver_specification import SolverSpec
 from surrDAMH.solvers import Solver, get_solver_from_spec
+from surrDAMH.modules.run_data import check_no_leftover_outputs
 from surrDAMH.stages import Stage, check_stage_list, stage_name, wasted_snapshot_notes
 from surrDAMH.surrogates.parent import (Evaluator, Updater,
                                         apply_output_normalization_from_likelihood)
@@ -463,6 +464,9 @@ class Problem:
         (``_auto``: the manifest's ``"auto"`` entry); leave them at their defaults.
 
         Raises:
+            FileExistsError: ``conf.output_dir`` holds per-stage results of an earlier run that this
+                run would not overwrite (another stage name, more chains, raw data); nothing is
+                written then. Delete the directory or use another one.
             ValueError: on every rank, before any MPI communication, for sizes that disagree
                 with ``conf``, a bad stage list, a solver that does not fit
                 ``conf.use_solvers_pool``, or a DAMH / Hamiltonian stage with ``use_collector=False``
@@ -544,6 +548,10 @@ class Problem:
         offset = int(conf.stage_index_offset or 0)
         for i, stage in enumerate(stages):
             stage.name = stage_name(stage, offset + i)
+        # on every rank, before anything is written: files of an earlier run that this run would
+        # not overwrite must not stay in the output directory (the readers take what they find)
+        check_no_leftover_outputs(conf.output_dir, stages, [stage.name for stage in stages],
+                                  range(conf.no_samplers), conf.save_snapshots_to_file)
 
         if rank_world == 0 and conf.debug:
             # effective settings, once, on rank 0: everything that was silently corrected

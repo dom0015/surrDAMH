@@ -2638,3 +2638,26 @@ complete; robust pre-rejects ~70 %, fast ~20 %; posterior means differ at the Mo
     the tuning; same transient as item 44 (g)(iii), not investigated). Stage name of the counted stage is now
     `alg0002_DAMH` (test adapted). README line and the header of `neural_network_random_walk.py` updated.
     The notebook with MPI keeps the plain Hamiltonian proposal (unimodal problem).
+
+52. **Leftovers of an earlier run in `output_dir` (2026-12-22; found in the author's test on the second PC).**
+    Symptom there: `neural_network_hamiltonian.py` (new version, last stage `alg0002_DAMH`) run into a
+    directory that held the old version's `alg0002_DAMH-SMU`: sampling finished, the report stopped with
+    `RunFormatError: stage index 2 is used by two directories`. Cause: nothing cleans the output directory
+    and `read_run` takes every stage directory and rank file it finds. **Silent variant, reproduced here:**
+    a run with 3 stages, then a run with 2 stages into the same directory -> the report (and the posterior)
+    still contains `alg0002_MH` of the first run. Author's choice among three options (refuse / read by
+    manifest / delete): **refuse**. Implemented: `modules/run_data.py::leftover_outputs` and
+    `check_no_leftover_outputs`, called by `Problem.run_sampling` (on every rank, after the stage names are
+    assigned, before anything is written) and by `runner_local.run_local`: `FileExistsError` listing the
+    per-stage outputs the run would not overwrite (a stage directory with a name this run does not have, a
+    rank file of a chain it does not have, a kind of output it does not write for that stage: `raw_data`
+    without `save_snapshots_to_file`, anything of a `save_to_file=False` stage, `adaptive_stats` of a
+    non-adaptive stage, `installations`/`versions` without a rule, a `carry_over/<stage>.npz` of another
+    stage). Nothing is deleted; a repeated run with the same stages and chains overwrites as before;
+    surrogate state and test-data files do not block. No MPI message added. Not caught: an
+    `adaptive_stats` file of an earlier long run when the new, equally named adaptive stage is too short to
+    write one; a stale `selection.json` with the same stage names is still reused (documented behaviour).
+    Tests: `tests/unit/test_leftover_outputs.py` (6). `docs/outputs.md` and the `Raises` section of
+    `run_sampling` updated. Eight repeated runs of the example into fresh directories: all rc 0.
+    **Author confirmations (2026-12-22):** the release has no tests and no `img.png`; she takes care of
+    the two questions at the institute (ASEP/RIV licence field, consent with the GPL).
